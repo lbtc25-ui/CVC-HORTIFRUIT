@@ -106,6 +106,26 @@ export function c100(d, periodo) {
     dec(t.base), dec(t.icms), dec(t.baseSt), dec(t.st), dec(t.ipi), dec(t.pis), dec(t.cofins), "0,00", "0,00");
 }
 
+/** Código (0450) da informação complementar "documento fiscal referenciado". */
+export const COD_INF_REFERENCIADO = "000001";
+export const reg0450 = () => linha("0450", COD_INF_REFERENCIADO, "Documento fiscal referenciado");
+
+/**
+ * C110 + C113 (SPED Fiscal): as notas referenciadas pelo documento — na
+ * devolução, a nota de venda devolvida. Vêm logo depois do C100, antes dos C170.
+ */
+export function c110c113(d) {
+  if (!d.referenciadas?.length) return [];
+  const rotulo = d.devolucao ? "Devolucao referente a" : "Referente a";
+  const numeros = d.referenciadas.map((r) => r.numero).join(", ");
+  return [
+    linha("C110", COD_INF_REFERENCIADO, `${rotulo} NF-e ${numeros}`),
+    ...d.referenciadas.map((r) =>
+      linha("C113", r.operacao, r.emitenteProprio ? "0" : "1", codigoParticipante(d.contraparte), r.modelo, r.serie, "",
+        r.numero, dataSped(r.emissao), r.chave)),
+  ];
+}
+
 /** Origem + CST do ICMS (3 dígitos). CSOSN de fornecedor do Simples vira CST: 500 → 60, os demais → 90. */
 export function cstIcms(i) {
   if (i.icms.simples) return `${i.icms.origem}${i.icms.cst === "500" ? "60" : "90"}`;

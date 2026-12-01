@@ -209,6 +209,32 @@ export const AVISO_NUVEM_VAZIA =
  *
  * @returns {Promise<{ dados: object, falhas: string[] }>}
  */
+/**
+ * Para cada registro com operação na fila (ainda não enviada), fica a versão
+ * do aparelho no lugar da que veio da nuvem: a alterada continua alterada, a
+ * apagada continua apagada. A fila sobe na próxima rodada e a nuvem alcança.
+ */
+async function manterPendentes(buscados) {
+  const fila = (await lerFila()).filter((op) => op.tentativas < MAX_TENTATIVAS);
+  if (!fila.length) return buscados;
+  const pendentes = new Map();
+  for (const op of fila) {
+    if (!(op.tabela in buscados) || op.payload?.id == null) continue;
+    if (!pendentes.has(op.tabela)) pendentes.set(op.tabela, new Set());
+    pendentes.get(op.tabela).add(op.payload.id);
+  }
+  if (!pendentes.size) return buscados;
+  const locais = await lerTodasColecoes();
+  const resultado = { ...buscados };
+  for (const [tabela, ids] of pendentes) {
+    resultado[tabela] = [
+      ...buscados[tabela].filter((i) => !ids.has(i.id)),
+      ...(locais[tabela] ?? []).filter((i) => ids.has(i.id)),
+    ];
+  }
+  return resultado;
+}
+
 export async function puxar() {
   const { buscados, falhas } = await buscarNuvem();
 
@@ -216,8 +242,11 @@ export async function puxar() {
     return { dados: await lerTodasColecoes(), falhas: [...falhas, AVISO_NUVEM_VAZIA] };
   }
 
-  // Grava só o que realmente veio.
-  await gravarTodasColecoes(buscados);
+  // Grava só o que realmente veio — menos os registros que ainda estão na
+  // fila para subir: a leitura pode ter começado antes de a alteração chegar
+  // à nuvem (salvar um pedido no meio de uma sincronização), e trocar a cópia
+  // por ela desfaria na tela o que acabou de ser salvo.
+  await gravarTodasColecoes(await manterPendentes(buscados));
   await gravarMeta(CHAVE_BANCO, urlSupabase);
 
   // O estado devolvido é o banco local depois da gravação: o que chegou da
@@ -229,7 +258,13 @@ export async function puxar() {
 
 let emAndamento = null;
 
-export async function sincronizar() {
+/**
+ * `depoisDeGravar`: chamada logo depois de enfileirar uma alteração. Se já há
+ * uma rodada em andamento, ela pode ter passado do envio antes de a alteração
+ * entrar na fila — então roda outra em seguida, para a alteração subir agora
+ * e não só no próximo ciclo.
+ */
+export async function sincronizar({ depoisDeGravar = false } = {}) {
   if (!supabaseConfigurado) {
     definirEstado({ erro: null });
     return null;
@@ -238,7 +273,7 @@ export async function sincronizar() {
     definirEstado({ erro: "Sem conexão" });
     return null;
   }
-  if (emAndamento) return emAndamento;
+  if (emAndamento) return depoisDeGravar ? emAndamento.then(() => sincronizar()) : emAndamento;
 
   definirEstado({ sincronizando: true, erro: null });
 

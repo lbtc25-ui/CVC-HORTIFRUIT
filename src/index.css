@@ -204,3 +204,43 @@ code {
 @media (prefers-reduced-motion: reduce) {
   .cc-modal { animation: none; }
 }
+
+/* Programação de pagamentos: calendário do mês (ver pages/ProgramacaoPagamentos.jsx). */
+.cc-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cc-cal-semana { text-align: center; font-size: 12px; font-weight: 700; color: #9a9a8a; padding: 4px 0; }
+.cc-cal-dia {
+  min-height: 96px; border: 1px solid #ecece4; border-radius: 8px; background: #fff; padding: 4px; text-align: left;
+  display: flex; flex-direction: column; gap: 3px; cursor: pointer; min-width: 0; font: inherit; color: inherit;
+}
+.cc-cal-dia:hover { border-color: #cfcfc2; }
+.cc-cal-dia.vazio { background: transparent; border-color: transparent; cursor: default; }
+.cc-cal-dia.hoje .cc-cal-num { background: #2d6a4f; color: #fff; }
+.cc-cal-dia.escolhido { border-color: #2d6a4f; box-shadow: 0 0 0 2px #d8f3dc; }
+.cc-cal-num { font-size: 12px; font-weight: 700; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+.cc-cal-itens { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cc-cal-item { font-size: 11px; padding: 2px 5px; border-radius: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #f0f0eb; }
+.cc-cal-item b { font-weight: 700; }
+.cc-cal-item.ok { background: #d8f3dc; color: #2d6a4f; }
+.cc-cal-item.atencao { background: #fff3cd; color: #856404; }
+.cc-cal-item.ruim { background: #ffebee; color: #e63946; }
+.cc-cal-mais { font-size: 11px; color: #9a9a8a; padding-left: 4px; }
+.cc-cal-total { display: none; }
+@media (max-width: 640px) {
+  .cc-cal { gap: 2px; }
+  .cc-cal-semana { font-size: 11px; }
+  .cc-cal-dia { min-height: 54px; padding: 3px 2px; align-items: center; }
+  .cc-cal-itens { display: none; }
+  .cc-cal-total { display: block; font-size: 10px; font-weight: 700; text-align: center; line-height: 1.1; }
+  .cc-cal-dia.aberto { background: #fff3cd; }
+  .cc-cal-dia.ruim { background: #ffebee; color: #e63946; }
+  .cc-cal-dia.ok { background: #d8f3dc; color: #2d6a4f; }
+}
+/* A lista de conferência dos boletos em PDF precisa de mais largura. */
+.cc-modal:has(.cc-boletos-pdf) { max-width: 1040px !important; }
+
+/* Leitor de boleto: a câmera com o retângulo de mira. */
+.cc-leitor-video { position: relative; background: #111; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9; }
+.cc-leitor-video video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cc-leitor-mira { position: absolute; left: 6%; right: 6%; top: 32%; bottom: 32%; border: 2px solid rgba(255, 255, 255, 0.9); border-radius: 8px; box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.35); }
+.cc-leitor-mira::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px solid #e63946; }
+.cc-leitor-status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; }

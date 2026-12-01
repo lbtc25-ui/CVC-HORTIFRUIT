@@ -4,7 +4,7 @@
 import Logo from "./Logo";
 import { Icon } from "./ui";
 import { formatarData } from "../lib/datas";
-import { unidadeDe } from "../lib/pedidoCliente";
+import { NOMES_UNIDADE, kgDaUnidade, unidadeDe, unidadesDoProduto } from "../lib/pedidoCliente";
 import { COLORS, FONTE, kg } from "../lib/tema";
 
 export const Pagina = ({ children }) => (
@@ -65,13 +65,39 @@ const Quantidade = ({ valor, aoMudar, rotulo }) => {
   );
 };
 
-/** A lista de produtos com o − [qtd] + de cada um. `rotuloExtra` diferencia lojas no leitor de tela. */
-export const ListaProdutos = ({ produtos, qtds, aoMudar, rotuloExtra = "" }) => (
+/** R$ [ preço ] por saco/kg — só no link geral, onde a equipe digita o preço. */
+const Preco = ({ p, unidade, valor, aoMudar, rotulo }) => {
+  const vazio = !(Number(String(valor ?? "").replace(",", ".")) > 0);
+  return (
+    <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: COLORS.cinza }}>
+      R$
+      <input type="text" inputMode="decimal" value={valor ?? ""} placeholder="0,00"
+        aria-label={rotulo} aria-invalid={vazio ? "true" : undefined}
+        onChange={(e) => aoMudar(e.target.value.replace(/[^\d.,]/g, ""))}
+        style={{
+          width: 90, height: 36, textAlign: "center", fontSize: 15, fontWeight: 600,
+          border: `1.5px solid ${vazio ? "#E0A800" : COLORS.verdeClaro}`, borderRadius: 10,
+          color: COLORS.cinzaEscuro, background: COLORS.branco, outline: "none",
+        }} />
+      por {unidade === "cx" ? "caixa" : unidade === "un" && p.unidadeVenda !== "saco" ? "unidade" : unidadeDe(p, 1, unidade)}
+    </label>
+  );
+};
+
+/**
+ * A lista de produtos com o − [qtd] + de cada um. `rotuloExtra` diferencia lojas no leitor de tela.
+ * Com `aoMudarPreco` (link geral), o produto com quantidade ganha o campo de preço;
+ * com `aoMudarUnidade` (link geral), dá para trocar a unidade (kg, saco, caixa, unidade).
+ */
+export const ListaProdutos = ({ produtos, qtds, aoMudar, rotuloExtra = "", precos = {}, aoMudarPreco, unidades = {}, aoMudarUnidade }) => (
   <>
     {produtos.length === 0 && (
       <div style={{ fontSize: 14, color: COLORS.cinza, padding: "10px 0" }}>Nenhum produto disponível.</div>
     )}
-    {produtos.map((p, i) => (
+    {produtos.map((p, i) => {
+      const unidade = unidades[p.id] || p.unidadeVenda;
+      const opcoes = aoMudarUnidade ? unidadesDoProduto(p) : [];
+      return (
       <div key={p.id}
         style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "12px 0", borderTop: i === 0 ? "none" : `1px solid ${COLORS.cinzaClaro}`, flexWrap: "wrap" }}>
         <div style={{ minWidth: 0, flex: "1 1 150px" }}>
@@ -81,22 +107,43 @@ export const ListaProdutos = ({ produtos, qtds, aoMudar, rotuloExtra = "" }) => 
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <Quantidade valor={qtds[p.id] ?? ""} rotulo={`${p.nome} (${unidadeDe(p)})${rotuloExtra}`}
+          <Quantidade valor={qtds[p.id] ?? ""} rotulo={`${p.nome} (${unidadeDe(p, 2, unidade)})${rotuloExtra}`}
             aoMudar={(v) => aoMudar(p.id, v)} />
-          <span style={{ fontSize: 13, color: COLORS.cinza, width: 38 }}>{unidadeDe(p)}</span>
+          {opcoes.length > 1 ? (
+            <select value={unidade} onChange={(e) => aoMudarUnidade(p.id, e.target.value)}
+              aria-label={`Unidade de ${p.nome}${rotuloExtra}`}
+              style={{ height: 40, fontSize: 13, border: `1.5px solid ${COLORS.cinzaClaro}`, borderRadius: 10, padding: "0 6px", color: COLORS.cinzaEscuro, background: COLORS.branco, fontFamily: FONTE }}>
+              {opcoes.map((u) => <option key={u} value={u}>{NOMES_UNIDADE[u]}</option>)}
+            </select>
+          ) : (
+            <span style={{ fontSize: 13, color: COLORS.cinza, width: 38 }}>{unidadeDe(p, 2, unidade)}</span>
+          )}
         </div>
+        {aoMudarPreco && Number(qtds[p.id]) > 0 && (
+          <div style={{ flexBasis: "100%", display: "flex", justifyContent: "flex-end" }}>
+            <Preco p={p} unidade={unidade} valor={precos[p.id]} rotulo={`Preço de ${p.nome} (por ${unidadeDe(p, 1, unidade)})${rotuloExtra}`}
+              aoMudar={(v) => aoMudarPreco(p.id, v)} />
+          </div>
+        )}
+        {aoMudarUnidade && unidade !== p.unidadeVenda && Number(qtds[p.id]) > 0 && (
+          <div style={{ flexBasis: "100%", textAlign: "right", fontSize: 12, color: COLORS.cinza }}>
+            = {kg(Number(qtds[p.id]) * kgDaUnidade(p, unidade))}
+            {unidade === "un" && !(Number(p.pesoMedioUnidade) > 0) && " (peso médio estimado)"}
+          </div>
+        )}
       </div>
-    ))}
+      );
+    })}
   </>
 );
 
 /** Produto · quantidade, um por linha, num fundo creme. */
 export const ResumoItens = ({ itens }) => (
   <div style={{ width: "100%", boxSizing: "border-box", background: COLORS.creme, borderRadius: 10, padding: "8px 12px", textAlign: "left" }}>
-    {itens.map(({ p, qty }) => (
+    {itens.map(({ p, qty, unidade }) => (
       <div key={p.id} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 14, padding: "3px 0", color: COLORS.cinzaEscuro }}>
         <span>{p.nome}</span>
-        <strong style={{ whiteSpace: "nowrap" }}>{qty.toLocaleString("pt-BR")} {unidadeDe(p, qty)}</strong>
+        <strong style={{ whiteSpace: "nowrap" }}>{qty.toLocaleString("pt-BR")} {unidadeDe(p, qty, unidade)}</strong>
       </div>
     ))}
   </div>

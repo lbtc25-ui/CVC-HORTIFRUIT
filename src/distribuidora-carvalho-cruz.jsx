@@ -6,6 +6,8 @@ import { BarraFiltros, GraficoColunas, Indicador, Ranking } from "./components/A
 import AvisoRotaIniciada from "./components/AvisoRotaIniciada";
 import BotaoAtualizar from "./components/BotaoAtualizar";
 import Carregando from "./components/Carregando";
+import NumeroPedido, { DetalhePedidoModal } from "./components/NumeroPedido";
+import { chaveDoItem, rotuloUnidade } from "./lib/pedidoItens";
 import LinkComprovante from "./components/LinkComprovante";
 import VisorComprovante from "./components/VisorComprovante";
 import { CamposCadastro, FichaCadastral } from "./components/FichaCliente";
@@ -24,19 +26,27 @@ import {
   PRAZOS, dataPorExtenso, diaSeguinteISO, diasDeAtraso, formatarData, hojeISO, mesDe, nomeDoMes, ontemISO,
   rotuloPrazo, vencimentoDe,
 } from "./lib/datas";
-import { TIPOS_COMPROVANTE, baixarComprovante, descartarComprovante, enviarComprovante, lerComprovante, listarCaixa, urlDoComprovante } from "./lib/comprovantes";
+import { TIPOS_COMPROVANTE, baixarComprovante, descartarComprovante, enviarComprovante, enviarParaCaixa, lerComprovante, listarCaixa, urlDoComprovante } from "./lib/comprovantes";
+import { abastecimentoPendente, abastecimentoValido } from "./lib/abastecimentoMotorista";
 import { vendaAindaNoDeposito } from "./lib/entregas";
 import {
   CAMPOS_CADASTRO, cadastroVazio, pendenciasNfe, separarNumero, consultarCnpj, ehCnpj, errosCadastro, normalizarCadastro, soDigitos,
-  textoBuscavel,
+  textoBuscavel, mascaraCnpjCpf, cnpjValido, cpfValido,
 } from "./lib/cadastro";
 import {
-  AGRUPAMENTOS, CORES_SERIE, EMPRESA_PADRAO, agruparItens, chaveGrupo, chavesContinuas, dreDoRecorte, empresaDasFrutas,
-  intervaloAnterior, noIntervalo, pct, rateioOperacao, somarItens, rotuloGrupo, rotuloIntervalo, variacao,
+  AGRUPAMENTOS, CORES_SERIE, PERIODOS, EMPRESA_PADRAO, agruparItens, categoriasDeSaida, chaveGrupo, chavesContinuas, dreDoRecorte,
+  empresaDasFrutas, intervaloAnterior, saidasDoResultado, noIntervalo, pct, rateioOperacao, somarItens, rotuloGrupo, rotuloIntervalo, variacao,
 } from "./lib/analise";
 import { efeitosDasDevolucoes } from "./lib/notas";
+import { rendimentoDoInsumo, saldoDosInsumos } from "./lib/insumos";
 import { MODOS_TAXA, TIPOS_TAXA, limparTaxas, rotuloDaTaxa, taxasDaLoja } from "./lib/taxas";
-import { exportarPdf, exportarRomaneioPdf, exportarXlsx } from "./lib/exportar";
+import { comIfco, custoIfcoDaLojaId, custoIfcoPorCaixa, taxaIfcoDoCadastro } from "./lib/ifco";
+import { fechamentoDaSemana, fechamentoSemConferir, segundaDaSemana, semanaParaFechar } from "./lib/fechamentoCds";
+import { exportarRomaneioPdf } from "./lib/exportar";
+import { nomeComPeriodo } from "./lib/exportarFormato";
+import { abastecimentosComKm, nfDoPedido, relatorioDaSecao } from "./lib/relatorios";
+import MenuExportar, { ExportarSecao } from "./components/MenuExportar";
+import RelatoriosEConciliacao from "./pages/RelatoriosEConciliacao";
 import { caixasDoItem, rotuloCaixas, totaisDasVendas } from "./lib/caixas";
 import { listarContas } from "./lib/auth";
 import { FUNCOES_FUNCIONARIO, TIPOS_FUNCIONARIO } from "./lib/folha";
@@ -48,22 +58,31 @@ import {
 import { lembrarProduto, pedidoCompraDaVenda } from "./lib/pedidoPdf";
 import { alertasUrgentes, painelDePedidos } from "./lib/previsaoPedidos";
 import { gerarReciboPdf } from "./lib/recibo";
-import { emitirNfeParaVenda, cancelarNfeDaVenda, registrarVendaSpedy, cancelarVendaSpedy, tributacaoDoProduto, codigoDaNota, EMISSAO_NFE_DESABILITADA, AVISO_EMISSAO_DESABILITADA } from "./lib/spedy";
+import { lerConfiguracao, salvarConfiguracao } from "./lib/configuracoes";
+import { emitirNfeParaVenda, cancelarNfeDaVenda, registrarVendaSpedy, cancelarVendaSpedy, tributacaoDoProduto, codigoDaNota, problemaDataEmissao, DIAS_EMISSAO_RETROATIVA, EMISSAO_NFE_DESABILITADA, AVISO_EMISSAO_DESABILITADA } from "./lib/spedy";
 import { contaExclui, contaVeAba, ehCampo, podeGerenciarCadastros, rotuloPapel } from "./lib/permissoes";
 import {
   buscarTokenPedido, buscarTokenPedidoGeral, buscarTokenPedidoRede, linkDePedido, linkDePedidoGeral, linkDePedidoRede,
   renovarLinkPedido, renovarLinkPedidoGeral, renovarLinkPedidoRede,
 } from "./lib/pedidoCliente";
 import { gerarQrDataUrl, pareceCodigoDeNota } from "./lib/qr";
+import { boletosUrgentes } from "./lib/boleto";
+import { manutencoesVencidas } from "./lib/inventario";
 import { supabaseConfigurado } from "./lib/supabase";
 import { COLORS, brl, kg } from "./lib/tema";
+import CalculadoraMargem from "./pages/CalculadoraMargem";
 import Metas from "./pages/Metas";
 import MinhaRota from "./pages/MinhaRota";
+import MeuAbastecimento from "./pages/MeuAbastecimento";
 import MinhasEntregas from "./pages/MinhasEntregas";
 import NotasFiscais from "./pages/NotasFiscais";
 import PainelTV from "./pages/PainelTV";
 import PlanilhaFrutas from "./pages/PlanilhaFrutas";
 import PrevisaoPedidos from "./pages/PrevisaoPedidos";
+import AgenteWhatsapp from "./pages/AgenteWhatsapp";
+import { AvisosWhatsappLoja, BotaoAgenteWhatsapp } from "./components/AgenteWhatsappControles";
+import ProgramacaoPagamentos from "./pages/ProgramacaoPagamentos";
+import Inventario from "./pages/Inventario";
 import Promotores from "./pages/Promotores";
 import ArquivoMorto from "./pages/ArquivoMorto";
 import Sincronizacao from "./pages/Sincronizacao";
@@ -81,15 +100,6 @@ const ordenarPorCriacao = (a, b) =>
 /** Quantos quilos representa uma quantidade vendida. É a coluna BAGS da planilha. */
 const kgDoItem = (qty, kgPorUnidade) => (Number(qty) || 0) * (Number(kgPorUnidade) || 1);
 
-/**
- * "sacos", "unid." ou "kg" — como a quantidade é contada na hora de vender.
- * `unidade` é a do item: um produto de agranel pode sair contado por unidade
- * para alguns clientes (laranja por unidade em vez de por quilo).
- */
-const rotuloUnidade = (produto, qty = 2, unidade) => {
-  if (unidade === "un") return "unid.";
-  return produto?.unidadeVenda === "saco" ? (qty === 1 ? "saco" : "sacos") : "kg";
-};
 
 /** Peso médio de uma laranja, só para o primeiro pedido por unidade. */
 const PESO_UNIDADE_PADRAO = 0.2;
@@ -236,35 +246,6 @@ const ChipRomaneio = ({ veiculo }) => (
   </span>
 );
 
-/**
- * Par de botões "Exportar .xlsx" / "Exportar PDF". As bibliotecas de geração
- * só entram no bundle quando alguém clica — import dinâmico dentro de
- * src/lib/exportar.js.
- */
-const BotoesExportar = ({ aoExportarXlsx, aoExportarPdf }) => {
-  const [ocupado, setOcupado] = useState(false);
-  const rodar = async (fn) => {
-    setOcupado(true);
-    try {
-      await fn();
-    } catch (erro) {
-      alert(`Não foi possível gerar o arquivo: ${erro?.message ?? erro}`);
-    } finally {
-      setOcupado(false);
-    }
-  };
-  return (
-    <div style={{ display: "flex", gap: 8 }}>
-      <Btn variant="ghost" onClick={() => rodar(aoExportarXlsx)} disabled={ocupado}>
-        {ocupado ? "Gerando…" : "Exportar .xlsx"}
-      </Btn>
-      <Btn variant="ghost" onClick={() => rodar(aoExportarPdf)} disabled={ocupado}>
-        {ocupado ? "Gerando…" : "Exportar PDF"}
-      </Btn>
-    </div>
-  );
-};
-
 const ehPdfArquivo = (nome = "", tipo = "") => tipo === "application/pdf" || /\.pdf$/i.test(nome);
 
 /**
@@ -273,14 +254,14 @@ const ehPdfArquivo = (nome = "", tipo = "") => tipo === "application/pdf" || /\.
  * aqui contaria o gasto duas vezes no DRE.
  */
 const CATEGORIAS_DESPESA = [
-  "Fretes", "Manutenção", "Investimentos", "Outros", "Impostos",
+  "Fretes", "Manutenção", "Alimentação", "Custos fixos", "Investimentos", "Outros", "Impostos",
 ];
 
 /** Os combustíveis da frota, como na coluna TIPO COMBUSTIVEL da planilha. */
 const TIPOS_COMBUSTIVEL = ["Diesel", "Gasolina", "Etanol"];
 
 /**
- * Tudo que um comprovante de pagamento pode ser. As cinco primeiras viram
+ * Tudo que um comprovante de pagamento pode ser. As sete primeiras viram
  * despesa comum; as três "com aba própria" gravam na tabela delas (abastecimento,
  * pagamento da folha, compra de fruta) — uma vez só, para o DRE não contar em dobro.
  */
@@ -291,7 +272,7 @@ const CAT_COMBUSTIVEL = "Pagamento do posto (combustível)";
 const CAT_FOLHA = "Salários e diárias";
 const CAT_COMPRA = "Compra de mercadoria";
 const CATEGORIAS_LANCAMENTO = [
-  "Fretes", "Manutenção", CAT_COMBUSTIVEL, CAT_FOLHA, CAT_COMPRA, "Investimentos", "Impostos", "Outros",
+  "Fretes", "Manutenção", "Alimentação", "Custos fixos", CAT_COMBUSTIVEL, CAT_FOLHA, CAT_COMPRA, "Investimentos", "Impostos", "Outros",
 ];
 
 /** Formulário de lançamento em branco: os campos de despesa e os extras de cada destino. */
@@ -494,69 +475,6 @@ function pedidosDoDia(dados, dia) {
 }
 
 /**
- * Insumos se contam na unidade de compra: a redinha (os sacos) vem em rolo
- * de 1.000 metros e cada metro faz 3 sacos de 2,5 kg; grampo e etiqueta vêm
- * em milheiro. Item ainda gravado como "unidade" (antes da migracao-45)
- * cai na unidade certa pelo nome.
- */
-const METROS_POR_ROLO = 1000;
-const SACOS_2_5KG_POR_METRO = 3;
-const GRAMPOS_POR_SACO = 2;
-
-function unidadeDoInsumo(item) {
-  if (item.unidade && item.unidade !== "unidade") return item.unidade;
-  if (item.nome === "Redinha") return "rolo (1.000 m)";
-  if (item.nome === "Grampo" || item.nome.startsWith("Etiqueta")) return "milheiro";
-  return item.unidade || "unidade";
-}
-
-/** Quanto a quantidade contada rende: rolos → sacos de 2,5 kg, milheiros → unidades. */
-function rendimentoDoInsumo(unidade, quantidade, nome) {
-  if (quantidade === null || quantidade === undefined || quantidade === "" || !Number.isFinite(Number(quantidade))) return null;
-  const q = Number(quantidade);
-  if (nome === "Grampo" && unidade === "milheiro") {
-    const grampos = Math.round(q * 1000);
-    return `= ${grampos.toLocaleString("pt-BR")} grampos ≈ ${Math.floor(grampos / GRAMPOS_POR_SACO).toLocaleString("pt-BR")} sacos`;
-  }
-  if (unidade.startsWith("rolo")) {
-    return `≈ ${Math.round(q * METROS_POR_ROLO * SACOS_2_5KG_POR_METRO).toLocaleString("pt-BR")} sacos de 2,5 kg`;
-  }
-  if (unidade === "milheiro") return `= ${Math.round(q * 1000).toLocaleString("pt-BR")} unidades`;
-  return null;
-}
-
-/**
- * O estoque de redinha, grampo e etiqueta não é conta de compra/venda — é a
- * ÚLTIMA CONTAGEM física de cada item, feita no depósito toda semana. Item
- * nunca contado fica sem saldo (null), não em zero: zero é "contou e não
- * tem nenhum", diferente de "ninguém foi lá ver ainda".
- */
-function saldoDosInsumos(dados) {
-  const itens = [...(dados.insumos_itens ?? [])]
-    .filter((i) => i.ativo !== false)
-    .sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0) || a.nome.localeCompare(b.nome, "pt-BR"));
-
-  const ultimaPorItem = new Map();
-  for (const c of dados.contagens_insumos ?? []) {
-    const atual = ultimaPorItem.get(c.item);
-    if (!atual || c.data > atual.data || (c.data === atual.data && c.criadoEm > atual.criadoEm)) {
-      ultimaPorItem.set(c.item, c);
-    }
-  }
-
-  return itens.map((item) => {
-    const ultima = ultimaPorItem.get(item.nome) ?? null;
-    return {
-      ...item,
-      unidade: unidadeDoInsumo(item),
-      quantidade: ultima?.quantidade ?? null,
-      dataContagem: ultima?.data ?? null,
-      abaixoDoMinimo: ultima !== null && item.estoqueMinimo > 0 && ultima.quantidade < item.estoqueMinimo,
-    };
-  });
-}
-
-/**
  * Segunda-feira "vigente" para uma rotina semanal que só vira a partir de um
  * horário de corte — 16h para a contagem de insumos, 7h para a conferência
  * de preços: antes do corte na própria segunda (ou no fim de semana), ainda
@@ -665,44 +583,6 @@ const MOTIVOS_PERDA = [
   "Outro",
 ];
 
-/**
- * Km rodado, km/l e custo por km de cada abastecimento — não são campos, são
- * conta a partir do abastecimento anterior do MESMO veículo, como KM INICIAL
- * e KM FINAL da aba COMBUSTIVEIS da planilha. Só que aqui não se digita a
- * dupla: cada abastecimento leva o km atual do painel, e a distância vem da
- * diferença para o abastecimento anterior — sem depender de o motorista
- * lembrar o km com que saiu da última vez.
- *
- * O primeiro abastecimento de um veículo — ou um km atual menor ou igual ao
- * anterior, sinal de erro de digitação — fica sem quilometragem.
- */
-function abastecimentosComKm(abastecimentos) {
-  const porVeiculo = new Map();
-  for (const a of abastecimentos) {
-    if (!porVeiculo.has(a.veiculoId)) porVeiculo.set(a.veiculoId, []);
-    porVeiculo.get(a.veiculoId).push(a);
-  }
-
-  const comKm = new Map();
-  for (const lista of porVeiculo.values()) {
-    const ordenada = [...lista].sort(
-      (x, y) => String(x.data).localeCompare(String(y.data)) || String(x.criadoEm ?? "").localeCompare(String(y.criadoEm ?? ""))
-    );
-    let anterior = null;
-    for (const a of ordenada) {
-      const kmRodado = anterior && a.kmAtual > anterior.kmAtual ? a.kmAtual - anterior.kmAtual : null;
-      comKm.set(a.id, {
-        ...a,
-        kmRodado,
-        kmPorLitro: kmRodado && a.litros > 0 ? kmRodado / a.litros : null,
-        custoPorKm: kmRodado > 0 ? a.valor / kmRodado : null,
-      });
-      anterior = a;
-    }
-  }
-
-  return abastecimentos.map((a) => comKm.get(a.id));
-}
 
 // ─── Análise de vendas: rankings compartilhados por Painel e Financeiro ─────
 
@@ -840,6 +720,123 @@ function pontosDoRecorte(linhas, agrupar, valoresDe) {
   }));
 }
 
+/**
+ * Quais categorias de despesa ficam FORA do resultado do Painel e do
+ * Financeiro. A escolha vale para todo mundo: fica na nuvem (tabela
+ * `configuracoes`) e não some com «Limpar filtros» — é como a empresa lê o
+ * resultado, não um recorte da reunião. Este aparelho guarda uma cópia para
+ * abrir na hora e funcionar sem internet; o que foi mudado offline sobe na
+ * próxima vez que a aba abrir com conexão.
+ */
+const CONFIG_DESPESAS_FORA = "despesas_fora_resultado";
+const CHAVE_DESPESAS_FORA = "cc-despesas-fora-resultado";
+const CHAVE_DESPESAS_FORA_PENDENTE = "cc-despesas-fora-resultado-pendente";
+// Investimento é dinheiro posto no negócio, não custo de rodar a
+// distribuidora: começa fora do resultado até alguém marcar de volta.
+const DESPESAS_FORA_PADRAO = ["Investimentos"];
+const lerLocal = (chave) => { try { return localStorage.getItem(chave); } catch { return null; } };
+const gravarLocal = (chave, valor) => {
+  try { if (valor === null) localStorage.removeItem(chave); else localStorage.setItem(chave, valor); } catch { /* sem armazenamento */ }
+};
+function useDespesasFora() {
+  const [fora, setForaState] = useState(() => {
+    try {
+      const salvo = lerLocal(CHAVE_DESPESAS_FORA);
+      if (salvo === null) return DESPESAS_FORA_PADRAO;
+      const lista = JSON.parse(salvo);
+      return Array.isArray(lista) ? lista : DESPESAS_FORA_PADRAO;
+    } catch {
+      return DESPESAS_FORA_PADRAO;
+    }
+  });
+  const guardar = (lista) => {
+    setForaState(lista);
+    gravarLocal(CHAVE_DESPESAS_FORA, JSON.stringify(lista));
+  };
+
+  // Ao abrir: sobe a escolha feita offline, ou traz a da nuvem.
+  useEffect(() => {
+    let ativo = true;
+    (async () => {
+      if (lerLocal(CHAVE_DESPESAS_FORA_PENDENTE)) {
+        const local = JSON.parse(lerLocal(CHAVE_DESPESAS_FORA) ?? "[]");
+        if (await salvarConfiguracao(CONFIG_DESPESAS_FORA, local)) gravarLocal(CHAVE_DESPESAS_FORA_PENDENTE, null);
+        return;
+      }
+      const nuvem = await lerConfiguracao(CONFIG_DESPESAS_FORA);
+      if (ativo && Array.isArray(nuvem)) guardar(nuvem);
+    })().catch(() => { /* sem conexão: fica a cópia local */ });
+    return () => { ativo = false; };
+  }, []);
+
+  const setFora = (lista) => {
+    guardar(lista);
+    gravarLocal(CHAVE_DESPESAS_FORA_PENDENTE, "1");
+    salvarConfiguracao(CONFIG_DESPESAS_FORA, lista)
+      .then((ok) => { if (ok) gravarLocal(CHAVE_DESPESAS_FORA_PENDENTE, null); })
+      .catch(() => { /* sobe na próxima abertura */ });
+  };
+  return [fora, setFora];
+}
+
+/**
+ * A escolha de despesas fora do resultado aplicada a um recorte: os filtros
+ * para o DRE, as categorias para escolher e quanto ficou de fora no período.
+ * Painel e Financeiro usam a mesma escolha, para o resultado bater nos dois.
+ */
+function useDespesasNoResultado(dados, filtros, intervalo) {
+  const [despesasFora, setDespesasFora] = useDespesasFora();
+  const categoriasSaida = useMemo(() => categoriasDeSaida(dados, CATEGORIAS_DESPESA), [dados]);
+  const filtrosDre = useMemo(() => ({ ...filtros, despesasFora }), [filtros, despesasFora]);
+  const valorDespesasFora = useMemo(() => {
+    if (!despesasFora.length) return 0;
+    const dentro = new Set(saidasDoResultado(dados, despesasFora));
+    return saidasDoResultado(dados)
+      .filter((d) => !dentro.has(d) && noIntervalo(d.data, intervalo))
+      .reduce((s, d) => s + (Number(d.valor) || 0), 0);
+  }, [dados, despesasFora, intervalo]);
+  return { despesasFora, setDespesasFora, categoriasSaida, filtrosDre, valorDespesasFora };
+}
+
+/** A calculadora usa as mesmas despesas fora do resultado do Painel. */
+function AbaCalculadoraMargem({ dados }) {
+  const [despesasFora] = useDespesasFora();
+  return <CalculadoraMargem dados={dados} despesasFora={despesasFora} />;
+}
+
+/** Liga e desliga cada categoria de despesa no resultado. */
+function EscolhaDespesas({ categorias, fora, setFora, valorFora, semLinha = false }) {
+  const alternar = (c) => setFora(fora.includes(c) ? fora.filter((x) => x !== c) : [...fora, c]);
+  return (
+    <div style={semLinha ? {} : { marginTop: 16, paddingTop: 14, borderTop: `1px solid ${COLORS.cinzaClaro}` }}>
+      <div style={{ fontSize: 11.5, color: COLORS.cinza, textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 8 }}>
+        Despesas que entram no resultado
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        {categorias.map((c) => {
+          const entra = !fora.includes(c);
+          return (
+            <button key={c} type="button" onClick={() => alternar(c)} aria-pressed={entra} style={{
+              font: "inherit", display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 12px", borderRadius: 999,
+              border: `1px solid ${entra ? COLORS.verde : "#C9CED6"}`, background: entra ? `${COLORS.verde}14` : "transparent",
+              color: entra ? COLORS.verde : COLORS.cinza, fontSize: 12.5, fontWeight: 600, cursor: "pointer",
+              textDecoration: entra ? "none" : "line-through",
+            }}>
+              <span aria-hidden="true">{entra ? "✓" : "○"}</span>{c}
+            </button>
+          );
+        })}
+      </div>
+      {fora.length > 0 && (
+        <p style={{ margin: "10px 0 0", fontSize: 12, color: COLORS.cinza }}>
+          Fora do resultado neste período: <strong style={{ color: COLORS.cinzaEscuro }}>{brl(valorFora)}</strong> em {fora.join(", ")}.
+          {" "}Continuam lançadas em Despesas — só não entram na conta do resultado nem no custo de operação / kg.
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ─── Dashboard ───────────────────────────────────────────────────────────────
 const Dashboard = ({ dados, papel, aoVerPrevisao }) => {
   const validas = dados.vendas.filter((v) => v.status !== "cancelado");
@@ -859,11 +856,14 @@ const Dashboard = ({ dados, papel, aoVerPrevisao }) => {
 
   // O DRE é a fonte dos números do topo: receita, despesa e mercadoria saem da
   // mesma conta que fecha o mês, e não de somas paralelas que acabam divergindo.
-  const recorte = useMemo(() => dreDoRecorte(dados, filtros, intervalo, filtros.agrupar), [dados, filtros, intervalo]);
+  // Categorias de despesa deixadas fora do resultado (ex.: Investimentos).
+  const { despesasFora, setDespesasFora, categoriasSaida, filtrosDre, valorDespesasFora } =
+    useDespesasNoResultado(dados, filtros, intervalo);
+  const recorte = useMemo(() => dreDoRecorte(dados, filtrosDre, intervalo, filtros.agrupar), [dados, filtrosDre, intervalo, filtros.agrupar]);
   const anterior = useMemo(() => {
     const ant = intervaloAnterior(intervalo);
-    return ant ? dreDoRecorte(dados, filtros, ant, "ano").total : null;
-  }, [dados, filtros, intervalo]);
+    return ant ? dreDoRecorte(dados, filtrosDre, ant, "ano").total : null;
+  }, [dados, filtrosDre, intervalo]);
   const acumulado = recorte.total;
   const vs = (campo) => (anterior ? variacao(acumulado[campo], anterior[campo]) : undefined);
   const rotuloPeriodo = rotuloIntervalo(intervalo);
@@ -958,7 +958,7 @@ const Dashboard = ({ dados, papel, aoVerPrevisao }) => {
     nomeProduto,
   ].filter(Boolean).join(" · ");
 
-  const exportarPainel = (formato) => {
+  const gerarPainel = () => {
     const resumo = {
       nome: "Resumo",
       titulo: `Resumo — ${descricaoRecorte}`,
@@ -967,6 +967,7 @@ const Dashboard = ({ dados, papel, aoVerPrevisao }) => {
         ["Receita", brl(acumulado.receita)],
         ...(recorte.parcial ? [] : [
           ["Despesas", brl(acumulado.despesas)],
+          ...(despesasFora.length ? [[`Fora do resultado (${despesasFora.join(", ")})`, brl(valorDespesasFora)]] : []),
           ["Mercadoria comprada", brl(acumulado.mercadoria)],
           ["Resultado", brl(acumulado.resultado)],
           ["Margem do resultado", pct(acumulado.margem)],
@@ -1003,14 +1004,19 @@ const Dashboard = ({ dados, papel, aoVerPrevisao }) => {
       return tabelaExportavel(`Por ${d.rotulo}`, `Por ${d.rotulo.toLowerCase()}`, cols,
         rankingDeVendas(dados, recorte, d.valor));
     });
-    const tabelas = [resumo, evolucao, ...rankings];
-    return formato === "xlsx"
-      ? exportarXlsx("painel-carvalho-cruz", tabelas)
-      : exportarPdf("painel-carvalho-cruz", `Painel — ${descricaoRecorte}`, tabelas);
+    return {
+      arquivo: nomeComPeriodo("painel-cvc", intervalo),
+      titulo: `Painel — ${descricaoRecorte}`,
+      tabelas: [resumo, evolucao, ...rankings],
+    };
   };
 
-  // Custo total por quilo vendido: fruta + operação, divididos pelos kg vendidos.
-  const custoTotalKg = acumulado.kg > 0 ? (acumulado.custoFruta + acumulado.custoOperacao) / acumulado.kg : 0;
+  // Custo médio total / kg = custo médio da fruta / kg + custo da operação / kg.
+  // Sem compras no recorte, o custo da fruta por kg vem do custo estimado da fruta vendida.
+  const custoFrutaKg = acumulado.kgComprado > 0
+    ? acumulado.custoMedio
+    : (acumulado.kg > 0 ? acumulado.custo / acumulado.kg : 0);
+  const custoTotalKg = custoFrutaKg + acumulado.custoOperacaoKg;
 
   const gerencial = recorte.parcial
     ? [
@@ -1023,14 +1029,16 @@ const Dashboard = ({ dados, papel, aoVerPrevisao }) => {
       ["Quilos bonificados", kg(acumulado.kgBonificado), COLORS.cinzaEscuro, "Kg dados como bonificação nos pedidos do período."],
       ["Preço médio / kg", brl(acumulado.precoMedio), COLORS.verde, "Receita ÷ quilos vendidos."],
       ["Custo operação / kg", brl(acumulado.custoOperacaoKg), COLORS.laranjaEscuro, "Despesas, combustível e folha da CVC ÷ kg vendidos pela empresa no período."],
-      ["Custo médio total / kg", brl(custoTotalKg), COLORS.laranjaEscuro, "(Fruta + custo da operação) ÷ quilos vendidos. Soma o custo médio da fruta com o custo da operação por kg."],
+      ["Custo médio total / kg", brl(custoTotalKg), COLORS.laranjaEscuro, "Custo médio / kg da fruta + custo operação / kg."],
       ["Custo operação rateado", brl(acumulado.custoOperacao), COLORS.laranjaEscuro, "Kg vendidos no recorte × custo operação / kg."],
       ["Taxas dos clientes", brl(acumulado.taxas), COLORS.laranjaEscuro, "Caixas IFCO, taxa de CD, taxa de antecipação e outras, cadastradas na rede ou loja."],
       ["Resultado após operação", brl(acumulado.resultadoOperacional) + (acumulado.frutaEstimada && acumulado.custoParcial ? "*" : ""), acumulado.resultadoOperacional >= 0 ? COLORS.verde : COLORS.vermelho, "Receita − fruta − custo da operação rateado (kg vendido × custo operação / kg) − taxas dos clientes."],
     ]
     : [
       ["Receita", brl(acumulado.receita), COLORS.cinzaEscuro, "Soma das vendas do período, com os filtros aplicados."],
-      ["Despesas", brl(acumulado.despesas), COLORS.laranjaEscuro, "Despesas, combustível e folha pagos no período."],
+      ["Despesas", brl(acumulado.despesas), COLORS.laranjaEscuro, despesasFora.length
+        ? `Despesas, combustível e folha pagos no período, sem ${despesasFora.join(", ")} (${brl(valorDespesasFora)} fora do resultado).`
+        : "Despesas, combustível e folha pagos no período."],
       ["Mercadoria", brl(acumulado.mercadoria), COLORS.laranjaEscuro, "Soma das compras de fruta lançadas no período."],
       ["Taxas dos clientes", brl(acumulado.taxas), COLORS.laranjaEscuro, "Caixas IFCO, taxa de CD, taxa de antecipação e outras, cadastradas na rede ou loja."],
       ["Resultado", brl(acumulado.resultado), acumulado.resultado >= 0 ? COLORS.verde : COLORS.vermelho, "Receita − despesas − mercadoria − taxas dos clientes."],
@@ -1041,7 +1049,7 @@ const Dashboard = ({ dados, papel, aoVerPrevisao }) => {
       ["Preço médio / kg", brl(acumulado.precoMedio), COLORS.verde, "Receita ÷ quilos vendidos."],
       ["Custo médio / kg", brl(acumulado.custoMedio), COLORS.laranjaEscuro, "Mercadoria comprada ÷ kg comprados no período (média ponderada pelo peso)."],
       ["Custo operação / kg", brl(acumulado.custoOperacaoKg), COLORS.laranjaEscuro, "Despesas, combustível e folha da CVC ÷ kg vendidos pela empresa no período."],
-      ["Custo médio total / kg", brl(custoTotalKg), COLORS.laranjaEscuro, "(Fruta + custo da operação) ÷ quilos vendidos. Soma o custo médio da fruta com o custo da operação por kg."],
+      ["Custo médio total / kg", brl(custoTotalKg), COLORS.laranjaEscuro, "Custo médio / kg da fruta + custo operação / kg."],
     ];
 
   return (
@@ -1164,7 +1172,7 @@ const Dashboard = ({ dados, papel, aoVerPrevisao }) => {
                   : " · receita − despesas − mercadoria = resultado. Despesas incluem combustível e folha. Custo operação / kg = despesas ÷ kg vendidos — é ele que dilui a despesa por fruta nas tabelas abaixo."}
             </p>
           </div>
-          <BotoesExportar aoExportarXlsx={() => exportarPainel("xlsx")} aoExportarPdf={() => exportarPainel("pdf")} />
+          <MenuExportar gerar={gerarPainel} />
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 18 }}>
           {gerencial.map(([rotulo, valor, cor, base]) => (
@@ -1175,6 +1183,9 @@ const Dashboard = ({ dados, papel, aoVerPrevisao }) => {
           <p style={{ margin: "14px 0 0", fontSize: 11.5, color: COLORS.cinza }}>
             * Alguma fruta vendida não tem compra registrada, então o custo dela não entrou na margem bruta.
           </p>
+        )}
+        {(!filtros.empresa || filtros.empresa === EMPRESA_PADRAO) && (
+          <EscolhaDespesas categorias={categoriasSaida} fora={despesasFora} setFora={setDespesasFora} valorFora={valorDespesasFora} />
         )}
       </Card>
 
@@ -1227,7 +1238,7 @@ const Dashboard = ({ dados, papel, aoVerPrevisao }) => {
                 <tbody>
                   {ultVendas.map((v) => (
                     <tr key={v.id} style={{ borderTop: `1px solid ${COLORS.cinzaClaro}` }}>
-                      <td style={{ padding: "10px 0", fontSize: 13, color: COLORS.cinza }}>#{v.numero ?? "—"}</td>
+                      <td style={{ padding: "10px 0", fontSize: 13, color: COLORS.cinza }}><NumeroPedido venda={v} dados={dados} /></td>
                       <td style={{ padding: "10px 4px", fontSize: 13, color: COLORS.cinzaEscuro, maxWidth: 150, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                         {nomeDoCliente(dados, v.lojaId)}
                       </td>
@@ -1298,7 +1309,7 @@ const AvisoCorrigir = ({ erros, semNome, semRede }) => {
   );
 };
 
-const redeVazia = () => ({ nome: "", status: "ativo", produtosPedido: [], taxas: [], ...cadastroVazio() });
+const redeVazia = () => ({ nome: "", status: "ativo", produtosPedido: [], taxas: [], fechamentoSemanal: false, ...cadastroVazio() });
 const lojaVazia = (redeId = "") => ({ redeId, nome: "", status: "ativo", produtosPedido: [], taxas: [], ...cadastroVazio() });
 
 const listaProdutos = (v) => (Array.isArray(v) ? v : []);
@@ -1364,26 +1375,28 @@ const ProdutosDoLink = ({ produtos, valor, aoMudar, daRede }) => {
  */
 const TaxasDoCliente = ({ valor, aoMudar, daRede }) => {
   const lista = Array.isArray(valor) ? valor : [];
-  const herdadas = taxasDaLoja({ taxas: daRede }, null);
+  // O IFCO tem quadro próprio (CaixasIfcoDoCliente): aqui só as outras taxas.
+  const herdadas = taxasDaLoja({ taxas: daRede }, null).filter((t) => t.tipo !== "ifco");
   const mudar = (i, campos) => aoMudar(lista.map((t, k) => (k === i ? { ...t, ...campos } : t)));
+  const tipos = TIPOS_TAXA.filter((x) => x.value !== "ifco");
   return (
     <div style={{ border: `1.5px solid ${COLORS.cinzaClaro}`, borderRadius: 10, padding: "12px 14px", display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.cinzaEscuro }}>Taxas e custos deste cliente</div>
       <div style={{ fontSize: 12, color: COLORS.cinza, marginTop: -6, lineHeight: 1.45 }}>
-        Caixas IFCO, taxa de CD, taxa de antecipação… Saem do resultado de cada pedido (Painel e Financeiro).
+        Taxa de CD, taxa de antecipação… Saem do resultado de cada pedido (Painel e Financeiro).
         {daRede !== undefined && (herdadas.length
           ? ` Da rede: ${herdadas.map((t) => `${rotuloDaTaxa(t)} ${t.modo === "percentual" ? `${t.valor}%` : brl(t.valor)}`).join(", ")}. O que você lançar aqui vale no lugar, para o mesmo tipo.`
           : " A rede não tem taxas cadastradas.")}
       </div>
-      {lista.map((t, i) => (
+      {lista.map((t, i) => t.tipo === "ifco" ? null : (
         <div key={i} style={{ display: "grid", gridTemplateColumns: "minmax(120px, 1.3fr) minmax(110px, 1fr) 90px 28px", gap: 8, alignItems: "end" }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <Select value={t.tipo} onChange={(e) => mudar(i, { tipo: e.target.value })}
-              options={TIPOS_TAXA.map((x) => ({ value: x.value, label: x.rotulo }))} />
+              options={tipos.map((x) => ({ value: x.value, label: x.rotulo }))} />
             {t.tipo === "outra" && <Input placeholder="Nome da taxa" value={t.nome ?? ""} onChange={(e) => mudar(i, { nome: e.target.value })} />}
           </div>
           <Select value={t.modo} onChange={(e) => mudar(i, { modo: e.target.value })}
-            options={MODOS_TAXA.map((x) => ({ value: x.value, label: x.rotulo }))} />
+            options={MODOS_TAXA.filter((x) => x.value !== "por_caixa" || t.modo === "por_caixa").map((x) => ({ value: x.value, label: x.rotulo }))} />
           <Input type="number" inputMode="decimal" min="0" step="any" placeholder={t.modo === "percentual" ? "%" : "R$"}
             value={t.valor ?? ""} onChange={(e) => mudar(i, { valor: e.target.value })} />
           <button type="button" aria-label="Remover taxa" onClick={() => aoMudar(lista.filter((_, k) => k !== i))}
@@ -1398,59 +1411,62 @@ const TaxasDoCliente = ({ valor, aoMudar, daRede }) => {
   );
 };
 
-/** Detalhe de um pedido (itens, preços, total, caixas IFCO) — usado em Vendas e no Romaneio. */
-const DetalhePedidoModal = ({ venda: d, dados, setDados, aviso, onClose }) => (
-  <Modal title={`Pedido #${d.numero ?? "—"}`} onClose={onClose}>
-    <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 13, color: COLORS.cinzaEscuro }}>
-      <div><strong>{nomeDoCliente(dados, d.lojaId)}</strong> · {formatarData(d.data)}</div>
-      {aviso && <div style={{ fontSize: 12, color: COLORS.cinza }}>{aviso}</div>}
-      {d.itens.map((i) => {
-        const p = dados.produtos.find((x) => x.id === i.produtoId);
-        const bonif = i.natureza === "bonificacao";
-        return (
-          <div key={chaveDoItem(i)} style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-            <span>
-              {p?.nome} × {i.qty} {rotuloUnidade(p, i.qty, i.unidade)} <span style={{ color: COLORS.cinza }}>({kg(i.kgTotal)})</span>
-              {!bonif && (
-                <span style={{ display: "block", fontSize: 11, color: COLORS.cinza }}>
-                  {brl(i.precoUnitario)}/{rotuloUnidade(p, 1, i.unidade)}
-                  {Number(i.kgTotal) > 0 && Number(i.qty) > 0 && <> · {brl((i.qty * i.precoUnitario) / i.kgTotal)}/kg</>}
-                </span>
-              )}
-            </span>
-            <strong>{bonif ? "—" : brl(i.qty * i.precoUnitario)}</strong>
-          </div>
-        );
-      })}
-      <div style={{ display: "flex", justifyContent: "space-between", borderTop: `1px solid ${COLORS.cinzaClaro}`, paddingTop: 8 }}>
-        <span>Total</span><strong style={{ color: COLORS.verde }}>{brl(d.total)}</strong>
-      </div>
-      <CaixasIfcoDoPedido key={`${d.id}-${d.caixasIfco ?? 0}`} venda={d} setDados={setDados} />
-    </div>
-  </Modal>
-);
-
 /**
- * Caixas IFCO de um pedido que já tem NF-e: os itens e preços ficam travados
- * (são fiscais), mas a quantidade de caixas não está na nota — pode ser
- * lançada ou corrigida a qualquer hora, e refaz a taxa por caixa do pedido.
+ * «Usa caixas IFCO?» no cadastro da rede ou da loja e, se sim, o custo de
+ * cada caixa. Fica guardado nas taxas do cliente como { tipo: "ifco", modo:
+ * "por_caixa" } (lib/ifco.js). Na loja dá para seguir a rede, usar com outro
+ * custo ou não usar (custo 0 desliga o da rede só para ela).
  */
-const CaixasIfcoDoPedido = ({ venda, setDados }) => {
-  const [valor, setValor] = useState(venda.caixasIfco ? String(venda.caixasIfco) : "");
-  const novo = Math.max(0, Math.round(Number(String(valor).replace(",", ".")) || 0));
-  const mudou = novo !== (Number(venda.caixasIfco) || 0);
+const CaixasIfcoDoCliente = ({ valor, aoMudar, daRede }) => {
+  const daLoja = daRede !== undefined;
+  const taxa = taxaIfcoDoCadastro(valor);
+  const custoDaRede = custoIfcoPorCaixa({ taxas: daRede }, null);
+  const escolha = !taxa ? (daLoja ? "rede" : "nao") : ifcoDesligado(taxa) ? "nao" : "sim";
+  const semCusto = escolha === "sim" && !custoIfcoValido(taxa);
+  const escolher = (e) => {
+    const v = e.target.value;
+    if (v === "rede") aoMudar(comIfco(valor, null));
+    else if (v === "nao") aoMudar(daLoja ? comIfco(valor, false) : comIfco(valor, null));
+    else aoMudar(comIfco(valor, true, taxa && escolha === "sim" ? taxa.valor : daLoja && custoDaRede > 0 ? String(custoDaRede) : ""));
+  };
+  const opcoes = [
+    ...(daLoja ? [{ value: "rede", label: custoDaRede > 0 ? `Igual à rede (sim, ${brl(custoDaRede)}/caixa)` : "Igual à rede (não usa)" }] : []),
+    { value: "sim", label: "Sim" },
+    { value: "nao", label: "Não" },
+  ];
   return (
-    <div style={{ display: "flex", gap: 8, alignItems: "flex-end", borderTop: `1px solid ${COLORS.cinzaClaro}`, paddingTop: 10 }}>
-      <div style={{ flex: 1 }}>
-        <Input label="Caixas IFCO (não mexe na nota)" type="number" inputMode="numeric" min="0" step="1" placeholder="0 = não usou IFCO"
-          value={valor} onChange={(e) => setValor(e.target.value)} />
+    <div style={{ border: `1.5px solid ${COLORS.cinzaClaro}`, borderRadius: 10, padding: "12px 14px", display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.cinzaEscuro }}>Caixas IFCO</div>
+      <div style={{ fontSize: 12, color: COLORS.cinza, marginTop: -6, lineHeight: 1.45 }}>
+        Se o cliente usa IFCO, cada pedido marca se foi em IFCO e quantas caixas — o custo abate do que se recebe do pedido
+        e entra no Fechamento CDs de toda segunda.
       </div>
-      <Btn disabled={!mudou}
-        onClick={() => setDados((d) => ({ ...d, vendas: d.vendas.map((v) => (v.id === venda.id ? { ...v, caixasIfco: novo } : v)) }))}>
-        Salvar
-      </Btn>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10, alignItems: "end" }}>
+        <Select label="Usa caixas IFCO?" value={escolha} onChange={escolher} options={opcoes} />
+        {escolha === "sim" && (
+          <Input label="Custo por caixa IFCO (R$) *" type="number" inputMode="decimal" min="0" step="0.01" placeholder="3,50"
+            value={taxa?.valor ?? ""} onChange={(e) => aoMudar(comIfco(valor, true, e.target.value))} />
+        )}
+      </div>
+      {taxa && taxa.modo !== "por_caixa" && escolha === "sim" && (
+        <div style={{ fontSize: 12, color: COLORS.laranjaEscuro }}>
+          Hoje o IFCO deste cliente está cadastrado como {taxa.modo === "percentual" ? "% da venda" : "R$ por pedido"}. Ao mexer no custo, passa a ser por caixa.
+        </div>
+      )}
+      {semCusto && <div style={{ fontSize: 12, color: COLORS.vermelho }}>Preencha o custo de cada caixa IFCO.</div>}
     </div>
   );
+};
+
+// «Não» grava o número 0; o que se digita no custo é texto — assim digitar
+// «0,50» não troca a escolha para «Não» no primeiro zero.
+const ifcoDesligado = (t) => t.valor === 0;
+const custoIfcoValido = (t) => Number(String(t?.valor ?? "").replace(",", ".")) > 0;
+
+/** Taxas com o IFCO marcado «sim» e sem custo — não deixa salvar o cadastro. */
+const ifcoSemCusto = (taxas) => {
+  const t = taxaIfcoDoCadastro(taxas);
+  return Boolean(t) && !ifcoDesligado(t) && !custoIfcoValido(t);
 };
 
 /**
@@ -1760,13 +1776,17 @@ const Clientes = ({ dados, setDados, podeRemover }) => {
       setTentouRede(true);
       return;
     }
+    if (ifcoSemCusto(formRede.taxas)) {
+      alert("Preencha o custo por caixa IFCO (ou marque que o cliente não usa IFCO).");
+      return;
+    }
     const nome = formRede.nome.trim();
     // O banco não aceita duas redes com o mesmo nome (redes_nome_unico_idx).
     if (dados.redes.some((r) => r.id !== formRede.id && r.nome.trim().toLowerCase() === nome.toLowerCase())) {
       alert(`Já existe uma rede chamada ${nome}.`);
       return;
     }
-    const ficha = { ...normalizarCadastro(formRede), nome, status: formRede.status, produtosPedido: listaProdutos(formRede.produtosPedido), taxas: limparTaxas(formRede.taxas) };
+    const ficha = { ...normalizarCadastro(formRede), nome, status: formRede.status, produtosPedido: listaProdutos(formRede.produtosPedido), taxas: limparTaxas(formRede.taxas), fechamentoSemanal: Boolean(formRede.fechamentoSemanal) };
     if (formRede.id) {
       setDados((d) => ({ ...d, redes: d.redes.map((r) => (r.id === formRede.id ? { ...r, ...ficha } : r)) }));
     } else {
@@ -1814,6 +1834,10 @@ const Clientes = ({ dados, setDados, podeRemover }) => {
   const salvarLoja = () => {
     if (!podeSalvarLoja) {
       setTentouLoja(true);
+      return;
+    }
+    if (ifcoSemCusto(formLoja.taxas)) {
+      alert("Preencha o custo por caixa IFCO (ou escolha «Igual à rede» / «Não»).");
       return;
     }
     const nome = formLoja.nome.trim();
@@ -1953,16 +1977,23 @@ const Clientes = ({ dados, setDados, podeRemover }) => {
     { chave: "status", rotulo: "Status" },
     { chave: "observacoes", rotulo: "Observações" },
   ];
-  const exportarCadastro = () => {
+  // O cadastro inteiro e, do período escolhido, quanto cada cliente comprou.
+  const exportarCadastro = (intervalo) => {
     const nomeRede = (id) => dados.redes.find((r) => r.id === id)?.nome ?? "";
     const redes = [...dados.redes].sort((a, b) => a.nome.localeCompare(b.nome)).map((r) => ({ ...r, rede: r.nome, loja: "" }));
     const lojas = [...dados.lojas]
       .map((l) => ({ ...l, rede: nomeRede(l.redeId), loja: l.nome }))
       .sort((a, b) => a.rede.localeCompare(b.rede) || a.loja.localeCompare(b.loja));
-    return exportarXlsx("clientes-carvalho-cruz", [
-      { nome: "Lojas", colunas: colunasCadastro, linhas: lojas },
-      { nome: "Redes", colunas: colunasCadastro.filter((c) => c.chave !== "loja"), linhas: redes },
-    ]);
+    const porCliente = relatorioDaSecao("vendas", dados, intervalo, hojeISO()).tabelas[1];
+    return {
+      arquivo: nomeComPeriodo("clientes-cvc", intervalo),
+      titulo: `Clientes — compras de ${rotuloIntervalo(intervalo)}`,
+      tabelas: [
+        { ...porCliente, titulo: `Compras por cliente — ${rotuloIntervalo(intervalo)}` },
+        { nome: "Lojas", titulo: "Lojas", colunas: colunasCadastro, linhas: lojas },
+        { nome: "Redes", titulo: "Redes", colunas: colunasCadastro.filter((c) => c.chave !== "loja"), linhas: redes },
+      ],
+    };
   };
 
   const opcoesStatus = [{ value: "ativo", label: "Ativo" }, { value: "inativo", label: "Inativo" }];
@@ -1990,9 +2021,7 @@ const Clientes = ({ dados, setDados, podeRemover }) => {
                 : `Completar razão social (${semRazaoSocial.length})`}
             </Btn>
           )}
-          <Btn variant="ghost" onClick={() => exportarCadastro().catch((e) => alert(`Não foi possível gerar o arquivo: ${e?.message ?? e}`))}>
-            Exportar .xlsx
-          </Btn>
+          <MenuExportar comPeriodo gerar={exportarCadastro} />
           <Btn variant="ghost" icon="plus" onClick={() => abrirNovaLoja()}>Nova Loja</Btn>
           <Btn icon="plus" onClick={abrirNovaRede}>Nova Rede</Btn>
         </div>
@@ -2123,6 +2152,18 @@ const Clientes = ({ dados, setDados, podeRemover }) => {
             <CamposCadastro form={formRede} setForm={setFormRede} erros={errosRede} cnpjEmUso={cnpjEmUso(formRede.id)} tentou={tentouRede} />
             <ProdutosDoLink produtos={dados.produtos} valor={formRede.produtosPedido}
               aoMudar={(v) => setFormRede((f) => ({ ...f, produtosPedido: v }))} />
+            <div style={{ border: `1.5px solid ${COLORS.cinzaClaro}`, borderRadius: 10, padding: "12px 14px" }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 600, color: COLORS.cinzaEscuro, cursor: "pointer" }}>
+                <input type="checkbox" checked={Boolean(formRede.fechamentoSemanal)}
+                  onChange={(e) => setFormRede((f) => ({ ...f, fechamentoSemanal: e.target.checked }))} />
+                Fechamento semanal (CD)
+              </label>
+              <div style={{ fontSize: 12, color: COLORS.cinza, marginTop: 4, lineHeight: 1.45 }}>
+                Rede sem boleto: o pedido entra «à vista», mas o acerto é toda segunda no CD. Os pedidos dela
+                entram no Fechamento CDs, para comparar o vendido com o que ela pagou de verdade.
+              </div>
+            </div>
+            <CaixasIfcoDoCliente valor={formRede.taxas} aoMudar={(v) => setFormRede((f) => ({ ...f, taxas: v }))} />
             <TaxasDoCliente valor={formRede.taxas} aoMudar={(v) => setFormRede((f) => ({ ...f, taxas: v }))} />
             {tentouRede && !podeSalvarRede && <AvisoCorrigir erros={errosRede} semNome={!formRede.nome.trim()} />}
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 8 }}>
@@ -2151,6 +2192,8 @@ const Clientes = ({ dados, setDados, podeRemover }) => {
             <ProdutosDoLink produtos={dados.produtos} valor={formLoja.produtosPedido}
               daRede={dados.redes.find((r) => r.id === formLoja.redeId)?.produtosPedido ?? []}
               aoMudar={(v) => setFormLoja((f) => ({ ...f, produtosPedido: v }))} />
+            <CaixasIfcoDoCliente valor={formLoja.taxas} daRede={dados.redes.find((r) => r.id === formLoja.redeId)?.taxas ?? []}
+              aoMudar={(v) => setFormLoja((f) => ({ ...f, taxas: v }))} />
             <TaxasDoCliente valor={formLoja.taxas} daRede={dados.redes.find((r) => r.id === formLoja.redeId)?.taxas ?? []}
               aoMudar={(v) => setFormLoja((f) => ({ ...f, taxas: v }))} />
             {tentouLoja && !podeSalvarLoja && (
@@ -2226,6 +2269,8 @@ const Clientes = ({ dados, setDados, podeRemover }) => {
 
             <LinkDePedido loja={loja} rede={dados.redes.find((r) => r.id === loja.redeId)} produtos={dados.produtos} setDados={setDados} />
 
+            <AvisosWhatsappLoja loja={loja} />
+
             <h4 style={{ margin: 0, color: COLORS.cinzaEscuro, fontSize: 15 }}>Histórico de compras</h4>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 12 }}>
               {[
@@ -2277,7 +2322,7 @@ const Clientes = ({ dados, setDados, podeRemover }) => {
                     <tbody>
                       {historico.vendas.map((v) => (
                         <tr key={v.id} style={{ borderTop: `1px solid ${COLORS.cinzaClaro}` }}>
-                          <td style={{ padding: "8px 8px 8px 0", fontSize: 13, color: COLORS.cinza }}>#{v.numero ?? "—"}</td>
+                          <td style={{ padding: "8px 8px 8px 0", fontSize: 13, color: COLORS.cinza }}><NumeroPedido venda={v} dados={dados} setDados={setDados} /></td>
                           <td style={{ padding: "8px 8px 8px 0", fontSize: 13, color: COLORS.cinza }}>{formatarData(v.data)}</td>
                           <td style={{ padding: "8px 8px 8px 0", fontSize: 13, color: COLORS.cinza }}>{kg(v.kgTotal)}</td>
                           <td style={{ padding: "8px 8px 8px 0", fontSize: 13, fontWeight: 600, color: COLORS.verde }}>{brl(v.total)}</td>
@@ -2306,17 +2351,56 @@ const Clientes = ({ dados, setDados, podeRemover }) => {
 const Fornecedores = ({ dados, setDados }) => {
   const [busca, setBusca] = useState("");
   const [modal, setModal] = useState(false);
-  const [form, setForm] = useState({ nome: "", telefone: "", produto: "", cidade: "", status: "ativo" });
+  const formVazio = () => ({ nome: "", cnpjCpf: "", telefone: "", produto: "", cidade: "", status: "ativo" });
+  const [form, setForm] = useState(formVazio);
+  // id do fornecedor em edição; null quando o modal está criando um novo.
+  const [editando, setEditando] = useState(null);
 
+  const termo = busca.toLowerCase();
+  const termoDigitos = soDigitos(busca);
   const filtrados = dados.fornecedores.filter((f) =>
-    f.nome.toLowerCase().includes(busca.toLowerCase()) || f.produto.toLowerCase().includes(busca.toLowerCase())
+    (f.nome ?? "").toLowerCase().includes(termo) || (f.produto ?? "").toLowerCase().includes(termo) ||
+    (termoDigitos.length >= 3 && soDigitos(f.cnpjCpf).includes(termoDigitos))
   );
 
-  const salvar = () => {
-    if (!form.nome.trim()) return;
-    setDados((d) => ({ ...d, fornecedores: [...d.fornecedores, { ...form, id: novoId(), criadoEm: new Date().toISOString() }] }));
+  // CNPJ/CPF é opcional, mas se vier tem de estar certo: é por ele que a
+  // conciliação bancária e as notas recebidas acham o fornecedor.
+  const docDigitos = soDigitos(form.cnpjCpf);
+  const erroDoc = !docDigitos ? null
+    : docDigitos.length === 11 ? (cpfValido(docDigitos) ? null : "CPF inválido")
+    : docDigitos.length === 14 ? (cnpjValido(docDigitos) ? null : "CNPJ inválido")
+    : "Digite 11 dígitos (CPF) ou 14 (CNPJ)";
+  const docEmUso = docDigitos && !erroDoc
+    ? dados.fornecedores.find((f) => f.id !== editando && soDigitos(f.cnpjCpf) === docDigitos)
+    : null;
+
+  const novo = () => {
+    setEditando(null);
+    setForm(formVazio());
+    setModal(true);
+  };
+
+  const editar = (f) => {
+    setEditando(f.id);
+    setForm({ nome: f.nome ?? "", cnpjCpf: f.cnpjCpf ?? "", telefone: f.telefone ?? "", produto: f.produto ?? "", cidade: f.cidade ?? "", status: f.status ?? "ativo" });
+    setModal(true);
+  };
+
+  const fechar = () => {
     setModal(false);
-    setForm({ nome: "", telefone: "", produto: "", cidade: "", status: "ativo" });
+    setEditando(null);
+    setForm(formVazio());
+  };
+
+  const salvar = () => {
+    if (!form.nome.trim() || erroDoc || docEmUso) return;
+    const campos = { ...form, nome: form.nome.trim(), cnpjCpf: docDigitos ? mascaraCnpjCpf(docDigitos) : "" };
+    if (editando) {
+      setDados((d) => ({ ...d, fornecedores: d.fornecedores.map((f) => (f.id === editando ? { ...f, ...campos } : f)) }));
+    } else {
+      setDados((d) => ({ ...d, fornecedores: [...d.fornecedores, { ...campos, id: novoId(), criadoEm: new Date().toISOString() }] }));
+    }
+    fechar();
   };
 
   return (
@@ -2333,7 +2417,21 @@ const Fornecedores = ({ dados, setDados }) => {
             style={{ paddingLeft: 36, paddingRight: 14, paddingTop: 9, paddingBottom: 9, border: `1.5px solid ${COLORS.cinzaClaro}`, borderRadius: 8, fontSize: 14, outline: "none", width: 240 }}
           />
         </div>
-        <Btn icon="plus" onClick={() => setModal(true)}>Novo Fornecedor</Btn>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <MenuExportar descricao="Exporta o cadastro de fornecedores." gerar={() => ({
+            arquivo: "fornecedores-cvc",
+            titulo: "Cadastro de fornecedores",
+            tabelas: [{
+              nome: "Fornecedores", titulo: "Fornecedores",
+              colunas: [
+                { chave: "nome", rotulo: "Nome" }, { chave: "produto", rotulo: "Produto" }, { chave: "telefone", rotulo: "Telefone" },
+                { chave: "cidade", rotulo: "Cidade" }, { chave: "status", rotulo: "Status" },
+              ],
+              linhas: [...dados.fornecedores].sort((a, b) => a.nome.localeCompare(b.nome)),
+            }],
+          })} />
+          <Btn icon="plus" onClick={novo}>Novo Fornecedor</Btn>
+        </div>
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 16 }}>
@@ -2347,24 +2445,46 @@ const Fornecedores = ({ dados, setDados }) => {
             </div>
             <div style={{ fontWeight: 700, color: COLORS.cinzaEscuro, fontSize: 15, marginBottom: 4 }}>{f.nome}</div>
             <div style={{ fontSize: 13, color: COLORS.verde, fontWeight: 500, marginBottom: 8 }}>{f.produto}</div>
+            {f.cnpjCpf && (
+              <div style={{ fontSize: 12, color: COLORS.cinzaEscuro, marginBottom: 2 }}>
+                {soDigitos(f.cnpjCpf).length === 11 ? "CPF" : "CNPJ"} {f.cnpjCpf}
+              </div>
+            )}
             <div style={{ fontSize: 12, color: COLORS.cinza }}>{f.cidade}</div>
             <div style={{ fontSize: 13, color: COLORS.cinza, marginTop: 4 }}>{f.telefone}</div>
+            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 10 }}>
+              <Btn variant="ghost" icon="edit" onClick={() => editar(f)}>Editar</Btn>
+            </div>
           </Card>
         ))}
       </div>
 
       {modal && (
-        <Modal title="Novo Fornecedor" onClose={() => setModal(false)}>
+        <Modal title={editando ? "Editar Fornecedor" : "Novo Fornecedor"} onClose={fechar}>
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             <Input label="Nome / Razão Social *" value={form.nome} onChange={(e) => setForm((f) => ({ ...f, nome: e.target.value }))} />
+            <div>
+              <Input label="CNPJ / CPF" value={form.cnpjCpf} inputMode="numeric" placeholder="00.000.000/0000-00 ou 000.000.000-00"
+                onChange={(e) => setForm((f) => ({ ...f, cnpjCpf: mascaraCnpjCpf(e.target.value) }))} />
+              {(erroDoc || docEmUso) && docDigitos.length >= 11 && (
+                <div style={{ fontSize: 12, color: COLORS.vermelho, marginTop: 4 }}>
+                  {erroDoc ?? `Já cadastrado para ${docEmUso.nome}`}
+                </div>
+              )}
+              {!erroDoc && !docEmUso && (
+                <div style={{ fontSize: 12, color: COLORS.cinza, marginTop: 4 }}>
+                  Usado na conciliação bancária e nas notas recebidas.
+                </div>
+              )}
+            </div>
             <Input label="Telefone" value={form.telefone} onChange={(e) => setForm((f) => ({ ...f, telefone: e.target.value }))} />
             <Input label="Produto Principal" value={form.produto} onChange={(e) => setForm((f) => ({ ...f, produto: e.target.value }))} />
             <Input label="Cidade / Estado" value={form.cidade} onChange={(e) => setForm((f) => ({ ...f, cidade: e.target.value }))} />
             <Select label="Status" value={form.status} onChange={(e) => setForm((f) => ({ ...f, status: e.target.value }))}
               options={[{ value: "ativo", label: "Ativo" }, { value: "inativo", label: "Inativo" }]} />
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 8 }}>
-              <Btn variant="secondary" onClick={() => setModal(false)}>Cancelar</Btn>
-              <Btn onClick={salvar}>Salvar Fornecedor</Btn>
+              <Btn variant="secondary" onClick={fechar}>Cancelar</Btn>
+              <Btn onClick={salvar} disabled={!form.nome.trim() || !!erroDoc || !!docEmUso}>{editando ? "Salvar Alterações" : "Salvar Fornecedor"}</Btn>
             </div>
           </div>
         </Modal>
@@ -2390,7 +2510,7 @@ const NOVA_FRUTA = "__nova__";
 const FISCAL_VAZIO = { ncm: "", cfopPadrao: "", unidadeOmie: "", codigo: "", origem: "0", icmsCst: "", icmsAliquota: "", pisCst: "", cofinsCst: "", cest: "", ean: "" };
 const PRODUTO_VAZIO = {
   nome: "", fruta: "Laranja Pera", frutaNova: "", empresa: EMPRESA_PADRAO,
-  unidadeVenda: "kg", kgPorUnidade: "1", kgPorCaixa: "", pesoMedioUnidade: "", ...FISCAL_VAZIO,
+  unidadeVenda: "kg", kgPorUnidade: "1", kgPorCaixa: "", sacosPorCaixa: "", pesoMedioUnidade: "", ...FISCAL_VAZIO,
 };
 
 // Opções dos dados da NF-e. Só os códigos que o app sabe emitir sem alíquota
@@ -2480,7 +2600,8 @@ const Estoque = ({ dados, setDados, podeGerir }) => {
 
   // ─── Insumos de produção (redinha, grampo, etiquetas) ───────────────────
   //
-  // Sem compra/venda para virar conta: o saldo é a última contagem física.
+  // O saldo é a última contagem física menos o que as vendas gastaram depois
+  // dela (etiqueta do peso, grampos e redinha de cada saco — lib/insumos).
   // "Registrar contagem" abre uma linha por item de uma vez, como se faz no
   // depósito — não um item por vez.
 
@@ -2742,6 +2863,7 @@ const Estoque = ({ dados, setDados, podeGerir }) => {
       unidadeVenda: p.unidadeVenda,
       kgPorUnidade: String(p.kgPorUnidade ?? 1),
       kgPorCaixa: p.kgPorCaixa ? String(p.kgPorCaixa) : "",
+      sacosPorCaixa: p.sacosPorCaixa ? String(p.sacosPorCaixa) : "",
       pesoMedioUnidade: p.pesoMedioUnidade ? String(p.pesoMedioUnidade) : "",
       ncm: p.ncm ?? "",
       cfopPadrao: p.cfopPadrao ?? "",
@@ -2777,6 +2899,7 @@ const Estoque = ({ dados, setDados, podeGerir }) => {
       unidadeVenda: formProduto.unidadeVenda,
       kgPorUnidade: emSaco ? Number(formProduto.kgPorUnidade) || 1 : 1,
       kgPorCaixa: Number(String(formProduto.kgPorCaixa).replace(",", ".")) > 0 ? Number(String(formProduto.kgPorCaixa).replace(",", ".")) : null,
+      sacosPorCaixa: emSaco && Number(formProduto.sacosPorCaixa) > 0 ? Number(formProduto.sacosPorCaixa) : null,
       pesoMedioUnidade: Number(String(formProduto.pesoMedioUnidade).replace(",", ".")) > 0 ? Number(String(formProduto.pesoMedioUnidade).replace(",", ".")) : null,
       ncm: formProduto.ncm.trim(),
       cfopPadrao,
@@ -2869,8 +2992,30 @@ const Estoque = ({ dados, setDados, podeGerir }) => {
     setRenomear(null);
   };
 
+  // Posição de hoje (não depende de período) e as perdas do período escolhido.
+  const gerarEstoque = (intervalo) => ({
+    arquivo: nomeComPeriodo("estoque-cvc", intervalo),
+    titulo: `Estoque — perdas de ${rotuloIntervalo(intervalo)}`,
+    tabelas: [
+      {
+        nome: "Posição do estoque", titulo: `Posição do estoque em ${formatarData(hojeISO())}`,
+        colunas: [
+          { chave: "fruta", rotulo: "Fruta" }, { chave: "entradas", rotulo: "Comprado", tipo: "kg" },
+          { chave: "vendas", rotulo: "Vendido", tipo: "kg" }, { chave: "devolvido", rotulo: "Devolvido", tipo: "kg" },
+          { chave: "perdas", rotulo: "Perdido", tipo: "kg" }, { chave: "acertos", rotulo: "Acertos", tipo: "kg" },
+          { chave: "estoque", rotulo: "Estoque", tipo: "kg" }, { chave: "aSair", rotulo: "A sair (pedidos)", tipo: "kg" },
+        ],
+        linhas: saldos,
+      },
+      ...relatorioDaSecao("perdas", dados, intervalo, hojeISO()).tabelas,
+    ],
+  });
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
+      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+        <MenuExportar comPeriodo gerar={gerarEstoque} />
+      </div>
       {negativas.length > 0 && (
         <div style={{ background: "#FFEBEE", border: `1px solid ${COLORS.vermelho}55`, borderRadius: 10, padding: "12px 16px", display: "flex", alignItems: "center", gap: 10 }}>
           <Icon name="alert" color={COLORS.vermelho} size={18} />
@@ -3252,8 +3397,9 @@ const Estoque = ({ dados, setDados, podeGerir }) => {
           <div>
             <h3 style={{ margin: 0, fontSize: 16, color: COLORS.cinzaEscuro }}>Insumos de Produção</h3>
             <p style={{ margin: "3px 0 0", fontSize: 12.5, color: COLORS.cinza }}>
-              O que embala o sanquinho de laranja. Sem compra/venda lançada: o saldo é a
-              última contagem no depósito — conte toda semana para não deixar faltar.
+              O que embala o sanquinho de laranja. O saldo é a última contagem no depósito
+              menos o que os sacos vendidos depois dela gastaram (etiqueta do peso, 2 grampos
+              e a redinha de cada saco) — conte toda semana para acertar a diferença.
             </p>
           </div>
           {podeGerir && <Btn icon="plus" variant="ghost" onClick={abrirContagem}>Registrar Contagem</Btn>}
@@ -3280,8 +3426,29 @@ const Estoque = ({ dados, setDados, podeGerir }) => {
                   <div style={{ fontSize: 12, color: COLORS.cinzaEscuro, marginTop: 2 }}>{rendimentoDoInsumo(s.unidade, s.quantidade, s.nome)}</div>
                 )}
                 <div style={{ fontSize: 11.5, color: COLORS.cinza, marginTop: 3 }}>
-                  {semContagem ? "Ainda não contado" : `Contado em ${formatarData(s.dataContagem)}`}
+                  {semContagem
+                    ? "Ainda não contado"
+                    : `Contado ${s.contado.toLocaleString("pt-BR")} em ${formatarData(s.dataContagem)}`
+                      + (s.sacosVendidos > 0
+                        ? ` − ${s.consumo.toLocaleString("pt-BR")} de ${s.sacosVendidos.toLocaleString("pt-BR")} sacos vendidos depois`
+                        : "")}
                   {s.abaixoDoMinimo && <span style={{ color: COLORS.vermelho, fontWeight: 600 }}> · abaixo do mínimo</span>}
+                </div>
+                <div style={{ fontSize: 12, color: COLORS.cinzaEscuro, marginTop: 6, paddingTop: 6, borderTop: `1px dashed ${COLORS.cinzaClaro}` }}>
+                  {s.mediaMensal
+                    ? <>
+                        Uso médio: <b>{s.mediaMensal.quantidade.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} {s.unidade}/mês</b>
+                        {s.mediaMensal.sacos > 0 && ` (≈ ${Math.round(s.mediaMensal.sacos).toLocaleString("pt-BR")} sacos)`}
+                        <span style={{ color: COLORS.cinza }}>
+                          {" "}· {s.mediaMensal.meses === 1 ? "último mês" : `últimos ${s.mediaMensal.meses} meses`}
+                        </span>
+                        {s.mesesDeEstoque !== null && (
+                          <div style={{ color: s.mesesDeEstoque < 1 ? COLORS.vermelho : COLORS.cinza, marginTop: 2 }}>
+                            Dá para ~{s.mesesDeEstoque.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} {s.mesesDeEstoque >= 1 && s.mesesDeEstoque < 2 ? "mês" : "meses"} nesse ritmo
+                          </div>
+                        )}
+                      </>
+                    : <span style={{ color: COLORS.cinza }}>Uso médio: aparece depois do primeiro mês fechado de vendas</span>}
                 </div>
                 {podeGerir && (
                   <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 10, fontSize: 11.5, color: COLORS.cinza }}>
@@ -3397,7 +3564,8 @@ const Estoque = ({ dados, setDados, podeGerir }) => {
             <div style={{ fontSize: 13, color: COLORS.cinza, lineHeight: 1.55 }}>
               Vá até o depósito e conte quanto tem de cada item. Sacos (redinha) em rolos de
               1.000 m — 1 m faz 3 sacos de 2,5 kg; grampos e etiquetas em milheiros. Aceita
-              fração: meio rolo = 0,5; 1.500 etiquetas = 1,5. Deixe em branco o que não for
+              fração: meio rolo = 0,5; 1.500 etiquetas = 1,5. Cada campo já vem com o saldo
+              estimado pelas vendas — troque pelo que contou. Deixe em branco o que não for
               contar agora — só o que tiver quantidade entra no histórico.
             </div>
 
@@ -3605,6 +3773,11 @@ const Estoque = ({ dados, setDados, podeGerir }) => {
                   É a coluna <strong>BAGS</strong> da planilha. Vende por saco, controla por quilo:
                   60 sacos de {formProduto.kgPorUnidade || "?"} kg = {kg(60 * (Number(formProduto.kgPorUnidade) || 0))}.
                 </div>
+                <Input label="Sacos por caixa" type="number" inputMode="numeric" step="1" min="0"
+                  value={formProduto.sacosPorCaixa} onChange={campoProduto("sacosPorCaixa")} placeholder="8" />
+                <div style={{ fontSize: 12, color: COLORS.cinza }}>
+                  Opcional. Se preencher, as caixas deste produto são sacos ÷ sacos por caixa (ex.: saco de 2,5 kg, 8 por caixa = 20 kg), em vez do peso da caixa da fruta.
+                </div>
               </div>
             )}
 
@@ -3716,7 +3889,6 @@ const Estoque = ({ dados, setDados, podeGerir }) => {
 const ITEM_VAZIO = { produtoId: "", qty: "", precoUnitario: "", natureza: "venda", unidade: "kg", pesoUnidade: "" };
 
 /** Chave do item no pedido: o mesmo produto pode entrar vendido, bonificado, por kg e por unidade. */
-const chaveDoItem = (i) => `${i.produtoId}-${i.natureza}-${i.unidade === "un" ? "un" : "kg"}`;
 
 /** Assinatura dos itens de um pedido — a ordem não importa, só o conteúdo. */
 const assinaturaItens = (itens) =>
@@ -3835,7 +4007,7 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
   // Pedido com NF-e autorizada não edita: toque na linha abre só a leitura.
   const [detalheId, setDetalheId] = useState(null);
   const [redeId, setRedeId] = useState("");
-  const [form, setForm] = useState({ lojaId: "", data: hojeISO(), prazoDias: 30, status: "pendente", itens: [], emitirNf: true, observacaoNf: "", caixasIfco: "" });
+  const [form, setForm] = useState({ lojaId: "", data: hojeISO(), prazoDias: 30, status: "pendente", itens: [], emitirNf: true, observacaoNf: "", usaIfco: false, caixasIfco: "" });
   const [item, setItem] = useState(ITEM_VAZIO);
   // Pedido que veio de um PDF (Importar PDF): o que se leu do arquivo, para a
   // tela mostrar o que conferir e as linhas que não casaram com um produto.
@@ -3898,12 +4070,12 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
   const total = form.itens.reduce((s, i) => s + (i.natureza === "bonificacao" ? 0 : i.qty * i.precoUnitario), 0);
   // Pedido só de bonificação não é venda: não tem prazo nem vencimento.
   const todoBonificado = form.itens.length > 0 && form.itens.every((i) => i.natureza === "bonificacao");
-  // Cliente com taxa "R$ por caixa": o pedido pede a quantidade de caixas IFCO.
-  const cobraPorCaixa = (() => {
-    const loja = dados.lojas.find((l) => l.id === form.lojaId);
-    return taxasDaLoja(dados.redes.find((r) => r.id === loja?.redeId), loja).some((t) => t.modo === "por_caixa");
-  })();
-  const caixasDoForm = Math.max(0, Math.round(Number(String(form.caixasIfco).replace(",", ".")) || 0));
+  // Cliente que usa caixas IFCO (cadastro): o pedido marca se foi em IFCO e
+  // quantas caixas — o custo abate do que se espera receber.
+  const custoIfco = custoIfcoDaLojaId(dados, form.lojaId);
+  const cobraPorCaixa = custoIfco > 0;
+  const caixasDoForm = form.usaIfco ? Math.max(0, Math.round(Number(String(form.caixasIfco).replace(",", ".")) || 0)) : 0;
+  const descontoIfco = cobraPorCaixa ? caixasDoForm * custoIfco : 0;
   // Conferindo um pedido que veio do link: o preço de cada item se ajusta
   // ali mesmo na lista, sem tirar e pôr o item de novo.
   const vendaEditada = editandoId ? dados.vendas.find((v) => v.id === editandoId) : null;
@@ -3988,7 +4160,7 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
     setModal(false);
     setEditandoId(null);
     setRedeId("");
-    setForm({ lojaId: "", data: hojeISO(), prazoDias: 30, status: "pendente", itens: [], emitirNf: true, observacaoNf: "", caixasIfco: "" });
+    setForm({ lojaId: "", data: hojeISO(), prazoDias: 30, status: "pendente", itens: [], emitirNf: true, observacaoNf: "", usaIfco: false, caixasIfco: "" });
     setItem(ITEM_VAZIO);
     setImportacao(null);
   };
@@ -4081,7 +4253,7 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
       setEditandoId(null);
       setRedeId(cliente.redeId);
       setForm({
-        lojaId: cliente.lojaId, data, prazoDias: prazoDoCliente ?? 30, status: "pendente", itens, emitirNf: true, observacaoNf: "", caixasIfco: "",
+        lojaId: cliente.lojaId, data, prazoDias: prazoDoCliente ?? 30, status: "pendente", itens, emitirNf: true, observacaoNf: "", usaIfco: false, caixasIfco: "",
         ...(observacao && { observacao }),
       });
       setItem(ITEM_VAZIO);
@@ -4141,6 +4313,10 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
       );
       if (!seguir) return;
     }
+    if (form.usaIfco && cobraPorCaixa && !todoBonificado && caixasDoForm <= 0) {
+      alert("Informe quantas caixas IFCO foram neste pedido (ou desmarque «Pedido em caixas IFCO»).");
+      return;
+    }
     // Bonificação não é venda: não tem prazo, então não vence.
     const prazoDias = todoBonificado ? 0 : form.prazoDias;
     if (editandoId) {
@@ -4148,7 +4324,7 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
       // ficam como estavam. Salvar um pedido do link é conferi-lo.
       const { lojaId, data, status, itens, emitirNf } = form;
       const observacaoNf = form.observacaoNf.trim();
-      const caixasIfco = caixasDoForm;
+      const caixasIfco = cobraPorCaixa && !todoBonificado ? caixasDoForm : 0;
       setDados((d) => ({
         ...d,
         vendas: d.vendas.map((v) =>
@@ -4158,7 +4334,9 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
         ),
       }));
     } else {
-      const nova = { ...form, observacaoNf: form.observacaoNf.trim(), caixasIfco: caixasDoForm, prazoDias, id: novoId(), numero: proximoNumero, total, kgTotal, criadoEm: new Date().toISOString() };
+      const nova = { ...form, observacaoNf: form.observacaoNf.trim(), caixasIfco: cobraPorCaixa && !todoBonificado ? caixasDoForm : 0, prazoDias, id: novoId(), numero: proximoNumero, total, kgTotal, criadoEm: new Date().toISOString() };
+      // «Pedido em caixas IFCO» é só do formulário: o que fica é a quantidade.
+      delete nova.usaIfco;
       setDados((d) => ({ ...d, vendas: [...d.vendas, nova] }));
     }
     // Loja escolhida à mão num pedido de PDF: guardar o CNPJ do PDF na ficha
@@ -4190,7 +4368,7 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
     }
     const loja = dados.lojas.find((l) => l.id === v.lojaId);
     setRedeId(loja?.redeId ?? "");
-    setForm({ lojaId: v.lojaId, data: v.data, prazoDias: v.prazoDias, status: v.status, itens: v.itens ?? [], emitirNf: v.emitirNf ?? true, observacaoNf: v.observacaoNf ?? "", caixasIfco: v.caixasIfco || "" });
+    setForm({ lojaId: v.lojaId, data: v.data, prazoDias: v.prazoDias, status: v.status, itens: v.itens ?? [], emitirNf: v.emitirNf ?? true, observacaoNf: v.observacaoNf ?? "", usaIfco: Number(v.caixasIfco) > 0, caixasIfco: v.caixasIfco || "" });
     setItem(ITEM_VAZIO);
     setEditandoId(v.id);
     setModal(true);
@@ -4239,19 +4417,20 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
       alert(`A NF-e foi ${acao}, mas a venda não foi atualizada no painel da Spedy:\n${erro.message}`)
     );
 
-  const emitirNfe = async (venda) => {
+  const emitirNfe = async (venda, dataEmissao) => {
     if (venda.aguardandoConferencia) {
       alert(`O pedido #${venda.numero ?? "—"} veio do link do cliente: confira os preços (botão Conferir) antes de emitir a NF-e.`);
       return;
     }
-    const ctx = contextoSpedy(venda);
+    const ctx = { ...contextoSpedy(venda), dataEmissao };
     setEmitindoId(venda.id);
     try {
-      const resultado = await emitirNfeParaVenda(ctx);
+      const { aviso, ...resultado } = await emitirNfeParaVenda(ctx);
       setDados((d) => ({
         ...d,
-        vendas: d.vendas.map((v) => (v.id === venda.id ? { ...v, ...resultado, nfeErro: "" } : v)),
+        vendas: d.vendas.map((v) => (v.id === venda.id ? { ...v, ...resultado, nfeErro: "", aguardandoConferencia: false } : v)),
       }));
+      if (aviso) alert(aviso);
       await espelharVendaSpedy("autorizada", registrarVendaSpedy(ctx));
     } catch (erro) {
       setDados((d) => ({
@@ -4266,6 +4445,23 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
     }
   };
 
+  // Nota com data passada (ex.: venda do mês anterior), combinado com o
+  // contador: a SEFAZ aceita até alguns dias para trás.
+  const emitirNfeComData = (venda) => {
+    const digitada = window.prompt(
+      `Data de emissão da NF-e do pedido #${venda.numero ?? "—"} (DD/MM/AAAA).\n` +
+      `Pode ser até ${DIAS_EMISSAO_RETROATIVA} dias atrás. Nota em mês já fechado muda a apuração: só com o contador de acordo.`,
+      formatarData(venda.data)
+    );
+    if (digitada == null) return;
+    const [dia, mes, ano] = digitada.trim().split("/");
+    const iso = ano && mes && dia ? `${ano.padStart(4, "20")}-${mes.padStart(2, "0")}-${dia.padStart(2, "0")}` : digitada.trim();
+    const problema = problemaDataEmissao(iso);
+    if (problema) { alert(problema); return; }
+    if (!window.confirm(`Emitir a NF-e do pedido #${venda.numero ?? "—"} com data de emissão ${formatarData(iso)}?`)) return;
+    emitirNfe(venda, iso);
+  };
+
   const [cancelandoId, setCancelandoId] = useState(null);
 
   const cancelarNfe = async (venda) => {
@@ -4275,7 +4471,9 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
     const avisoConsolidados = consolidados.length
       ? `\n\nOs pedidos ${consolidados.map((v) => `#${v.numero}`).join(", ")} que foram para esta nota voltam a ficar sem nota, para entrar numa próxima.`
       : "";
-    const motivo = window.prompt(
+    // Cancelamento já pedido e ainda na fila da Spedy (nota "Cancelando…"):
+    // só confere, com o motivo que já foi dado.
+    const motivo = venda.nfeMotivoCancelamento || window.prompt(
       `Motivo do cancelamento da NF ${venda.nfeNumero} — a SEFAZ exige no mínimo 15 caracteres:${avisoConsolidados}`
     );
     if (!motivo || !motivo.trim()) return;
@@ -4296,6 +4494,16 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
       }));
       await espelharVendaSpedy("cancelada", cancelarVendaSpedy({ ...contextoSpedy(venda), motivo: motivo.trim() }));
     } catch (erro) {
+      if (erro.emAndamento) {
+        // Nota autorizada com motivo de cancelamento = cancelamento pedido,
+        // esperando a SEFAZ: a linha mostra "Cancelando…" até conferir.
+        setDados((d) => ({
+          ...d,
+          vendas: d.vendas.map((v) => (v.id === venda.id ? { ...v, nfeMotivoCancelamento: motivo.trim() } : v)),
+        }));
+        alert(erro.message);
+        return;
+      }
       alert(`Não deu para cancelar a NF-e:\n${erro.message}`);
     } finally {
       setCancelandoId(null);
@@ -4326,6 +4534,7 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
 
   const colunasVendas = [
     { chave: "pedido", rotulo: "Pedido" },
+    { chave: "nf", rotulo: "NF" },
     { chave: "cliente", rotulo: "Cliente" },
     { chave: "data", rotulo: "Data" },
     { chave: "hora", rotulo: "Hora" },
@@ -4337,6 +4546,7 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
   ];
   const linhasVendas = ordenadas.map((v) => ({
     pedido: `#${v.numero ?? "—"}`,
+    nf: nfDoPedido(dados, v),
     cliente: nomeDoCliente(dados, v.lojaId),
     data: formatarData(v.data),
     hora: horaDe(v.criadoEm),
@@ -4346,11 +4556,20 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
     total: brl(v.total),
     status: v.status,
   }));
-  const nomeExportacao = `vendas-carvalho-cruz${filtroStatus === "todos" ? "" : `-${filtroStatus}`}`;
-  const exportarVendasXlsx = () =>
-    exportarXlsx(nomeExportacao, [{ nome: "Vendas", colunas: colunasVendas, linhas: linhasVendas }]);
-  const exportarVendasPdf = () =>
-    exportarPdf(nomeExportacao, "Vendas", [{ colunas: colunasVendas, linhas: linhasVendas }]);
+  // Exporta a lista da tela (status e ordem escolhidos) no período do menu.
+  const gerarVendas = (intervalo) => {
+    const doPeriodo = ordenadas.filter((v) => noIntervalo(v.data, intervalo));
+    const faturado = doPeriodo.reduce((s, v) => s + (v.status === "cancelado" ? 0 : v.total), 0);
+    return {
+      arquivo: nomeComPeriodo(`vendas-cvc${filtroStatus === "todos" ? "" : `-${filtroStatus}`}`, intervalo),
+      titulo: `Vendas — ${rotuloIntervalo(intervalo)}${filtroStatus === "todos" ? "" : ` · ${filtroStatus}`}`,
+      tabelas: [{
+        nome: "Vendas", titulo: `${doPeriodo.length} pedido(s) · ${brl(faturado)} sem as canceladas`,
+        colunas: colunasVendas,
+        linhas: linhasVendas.filter((_, i) => noIntervalo(ordenadas[i].data, intervalo)),
+      }],
+    };
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
@@ -4367,7 +4586,7 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
           <Select aria-label="Ordenar por" value={ordem} onChange={(e) => escolherOrdem(e.target.value)}
             style={{ padding: "7px 12px", fontSize: 13 }}
             options={ORDENS_VENDAS.map((o) => ({ value: o.valor, label: `Ordenar: ${o.rotulo}` }))} />
-          <BotoesExportar aoExportarXlsx={exportarVendasXlsx} aoExportarPdf={exportarVendasPdf} />
+          <MenuExportar comPeriodo gerar={gerarVendas} />
           {/* Pedido de compra que o cliente manda em PDF (Atakarejo e outros): vira uma venda para conferir. */}
           <input ref={inputPdf} type="file" accept="application/pdf,.pdf" style={{ display: "none" }}
             onChange={(e) => importarPdf(e.target.files?.[0])} />
@@ -4454,13 +4673,19 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
                             style={{ color: COLORS.verde, fontWeight: 600, textDecoration: "none" }}>
                             NF {v.nfeNumero}
                           </a>
+                          {v.nfeMotivoCancelamento && cancelandoId !== v.id && (
+                            <span style={{ color: COLORS.laranjaEscuro, fontWeight: 600, fontSize: 11 }}
+                              title="Cancelamento pedido na Spedy, esperando a confirmação da SEFAZ">
+                              Cancelando…
+                            </span>
+                          )}
                           <button onClick={() => cancelarNfe(v)} disabled={cancelandoId === v.id}
                             style={{
                               background: "none", border: "none", padding: 0,
                               color: COLORS.cinza, fontSize: 11, textDecoration: "underline",
                               cursor: cancelandoId === v.id ? "wait" : "pointer",
                             }}>
-                            {cancelandoId === v.id ? "Cancelando…" : "Cancelar"}
+                            {cancelandoId === v.id ? (v.nfeMotivoCancelamento ? "Conferindo…" : "Cancelando…") : v.nfeMotivoCancelamento ? "Conferir" : "Cancelar"}
                           </button>
                         </div>
                       ) : v.nfeStatus === "cancelada" ? (
@@ -4500,6 +4725,7 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
                           Fechar semana
                         </button>
                       ) : (
+                        <>
                         <button onClick={() => emitirNfe(v)} disabled={emitindoId === v.id}
                           title={v.nfeStatus === "rejeitada" ? v.nfeErro : ""}
                           style={{
@@ -4513,6 +4739,14 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
                             ? "Emitindo…"
                             : v.nfeStatus === "rejeitada" ? "Tentar de novo" : "Emitir NF-e"}
                         </button>
+                        {emitindoId !== v.id && (
+                          <button onClick={() => emitirNfeComData(v)}
+                            title="Emitir a NF-e com uma data de emissão passada (ex.: mês anterior)"
+                            style={{ display: "block", marginTop: 4, background: "none", border: "none", padding: 0, cursor: "pointer", color: COLORS.cinza, fontSize: 11, textDecoration: "underline" }}>
+                            outra data
+                          </button>
+                        )}
+                        </>
                       )}
                     </td>
                     <td style={{ padding: "13px 14px" }}>
@@ -4681,10 +4915,29 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
               </div>
             )}
 
-            {/* Só aparece para cliente com taxa "R$ por caixa" — nem toda fruta usa IFCO. */}
+            {/* Só para cliente que usa IFCO (cadastro) — nem toda fruta vai em IFCO. */}
             {!todoBonificado && cobraPorCaixa && (
-              <Input label="Caixas IFCO neste pedido" type="number" inputMode="numeric" min="0" step="1" placeholder="0 = não usou IFCO"
-                value={form.caixasIfco} onChange={(e) => setForm((f) => ({ ...f, caixasIfco: e.target.value }))} />
+              <div style={{ border: `1.5px solid ${COLORS.cinzaClaro}`, borderRadius: 10, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: COLORS.cinzaEscuro, cursor: "pointer", fontWeight: 600 }}>
+                  <input type="checkbox" checked={form.usaIfco}
+                    onChange={(e) => setForm((f) => ({ ...f, usaIfco: e.target.checked }))} />
+                  Pedido em caixas IFCO
+                  <span style={{ fontWeight: 400, color: COLORS.cinza }}>· {brl(custoIfco)}/caixa</span>
+                </label>
+                {form.usaIfco && (
+                  <>
+                    <Input label="Quantas caixas IFCO? *" type="number" inputMode="numeric" min="1" step="1" placeholder="40"
+                      value={form.caixasIfco} onChange={(e) => setForm((f) => ({ ...f, caixasIfco: e.target.value }))} />
+                    {caixasDoForm > 0 && (
+                      <div style={{ fontSize: 12.5, color: COLORS.cinzaEscuro, lineHeight: 1.5 }}>
+                        IFCO: {caixasDoForm} × {brl(custoIfco)} = <strong style={{ color: COLORS.laranjaEscuro }}>− {brl(descontoIfco)}</strong>
+                        {total > 0 && <> · a receber: <strong style={{ color: COLORS.verde }}>{brl(total - descontoIfco)}</strong></>}
+                        <div style={{ fontSize: 11.5, color: COLORS.cinza }}>A nota sai com o valor cheio; o IFCO abate do faturamento e entra no Fechamento CDs de segunda.</div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
             )}
 
             {/* Itens */}
@@ -4789,6 +5042,12 @@ const Vendas = ({ dados, setDados, podeRemover }) => {
                     <span>{kg(kgTotal)}</span>
                     <span style={{ color: COLORS.verde }}>{brl(total)}</span>
                   </div>
+                  {descontoIfco > 0 && !todoBonificado && (
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, color: COLORS.cinza, marginTop: 4 }}>
+                      <span>− IFCO ({caixasDoForm} cx) · a receber</span>
+                      <span style={{ fontWeight: 700, color: COLORS.cinzaEscuro }}>{brl(total - descontoIfco)}</span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -4821,6 +5080,9 @@ const FecharSemanaModal = ({ dados, setDados, vendaInicial, onClose }) => {
   const pendentes = useMemo(() => pedidosParaFecharSemana(dados, vendaInicial), [dados, vendaInicial]);
   const [marcados, setMarcados] = useState(() => new Set(pendentes.map((p) => p.id)));
   const [emitindo, setEmitindo] = useState(false);
+  // Hoje por padrão; uma data passada só para nota retroativa combinada com o contador.
+  const [dataEmissao, setDataEmissao] = useState(hojeISO());
+  const problemaData = problemaDataEmissao(dataEmissao);
 
   const loja = dados.lojas.find((l) => l.id === vendaInicial.lojaId);
   const rede = loja && dados.redes.find((r) => r.id === loja.redeId);
@@ -4842,19 +5104,21 @@ const FecharSemanaModal = ({ dados, setDados, vendaInicial, onClose }) => {
   const kgTotal = selecionados.reduce((s, p) => s + (Number(p.kgTotal) || 0), 0);
 
   const fechar = async () => {
-    if (!selecionados.length || !loja) return;
+    if (!selecionados.length || !loja || problemaData) return;
+    if (dataEmissao < hojeISO() && !window.confirm(`Emitir a NF-e da semana com data de emissão ${formatarData(dataEmissao)}?`)) return;
     // As observações de NF de cada pedido da semana vão todas na nota, sem repetir.
     const observacaoNf = [...new Set(selecionados.map((p) => (p.observacaoNf ?? "").trim()).filter(Boolean))].join(" | ");
-    const ctx = { venda: { ...vendaInicial, itens: mesclarItensPedidos(selecionados), observacaoNf }, loja, produtosPorId };
+    const ctx = { venda: { ...vendaInicial, itens: mesclarItensPedidos(selecionados), observacaoNf }, loja, produtosPorId, dataEmissao };
     setEmitindo(true);
     try {
-      const resultado = await emitirNfeParaVenda(ctx);
+      const { aviso, ...resultado } = await emitirNfeParaVenda(ctx);
+      if (aviso) alert(aviso);
       const outrosIds = selecionados.filter((p) => p.id !== vendaInicial.id).map((p) => p.id);
       setDados((d) => ({
         ...d,
         vendas: d.vendas.map((v) => {
-          if (v.id === vendaInicial.id) return { ...v, ...resultado, nfeErro: "" };
-          if (outrosIds.includes(v.id)) return { ...v, nfeStatus: "consolidada", consolidadaEm: vendaInicial.id, nfeErro: "" };
+          if (v.id === vendaInicial.id) return { ...v, ...resultado, nfeErro: "", aguardandoConferencia: false };
+          if (outrosIds.includes(v.id)) return { ...v, nfeStatus: "consolidada", consolidadaEm: vendaInicial.id, nfeErro: "", aguardandoConferencia: false };
           return v;
         }),
       }));
@@ -4907,12 +5171,23 @@ const FecharSemanaModal = ({ dados, setDados, vendaInicial, onClose }) => {
           </span>
         </div>
 
+        <div>
+          <Input label="Data de emissão" type="date" value={dataEmissao} max={hojeISO()}
+            onChange={(e) => setDataEmissao(e.target.value || hojeISO())} />
+          {problemaData && <div style={{ fontSize: 12, color: COLORS.vermelho, marginTop: 4 }}>{problemaData}</div>}
+          {!problemaData && dataEmissao < hojeISO() && (
+            <div style={{ fontSize: 12, color: COLORS.laranjaEscuro, marginTop: 4 }}>
+              Nota retroativa: em mês já fechado muda a apuração — só com o contador de acordo.
+            </div>
+          )}
+        </div>
+
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <div>
             <strong style={{ color: COLORS.cinzaEscuro }}>{kg(kgTotal)} · {brl(total)}</strong>
             <div style={{ fontSize: 12, color: COLORS.cinza }}>{selecionados.length} {selecionados.length === 1 ? "pedido" : "pedidos"}</div>
           </div>
-          <Btn onClick={fechar} disabled={!selecionados.length || emitindo}>
+          <Btn onClick={fechar} disabled={!selecionados.length || emitindo || !!problemaData}>
             {emitindo ? "Emitindo…" : "Emitir NF-e da semana"}
           </Btn>
         </div>
@@ -6085,7 +6360,7 @@ const Romaneio = ({ dados, setDados }) => {
           <div style={{ fontWeight: 700, fontSize: 13, color: COLORS.cinzaEscuro }}>Retirados no CD em {formatarData(data)}</div>
           {retiradosHoje.map((v) => (
             <div key={v.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 13, color: COLORS.cinza, flexWrap: "wrap", gap: 8 }}>
-              <span>#{v.numero ?? "—"} · {nomeDoCliente(dados, v.lojaId)} — retirado às {horaDe(v.entregueEm)}</span>
+              <span><NumeroPedido venda={v} dados={dados} setDados={setDados} /> · {nomeDoCliente(dados, v.lojaId)} — retirado às {horaDe(v.entregueEm)}</span>
               <button onClick={() => desfazerRetirada(v)} style={{ background: "none", border: "none", cursor: "pointer", color: COLORS.azul, fontSize: 12, fontWeight: 600, padding: 0 }}>Desfazer</button>
             </div>
           ))}
@@ -6353,7 +6628,7 @@ const Romaneio = ({ dados, setDados }) => {
                       style={{ background: "none", border: "none", cursor: "pointer", fontSize: 15, padding: 0, color: v.prioridade ? COLORS.dourado : COLORS.cinzaClaro }}>
                       {v.prioridade ? "★" : "☆"}
                     </button>
-                    <span style={{ fontWeight: 600, color: COLORS.cinzaEscuro }}>#{v.numero ?? "—"}</span>
+                    <span style={{ fontWeight: 600, color: COLORS.cinzaEscuro }}><NumeroPedido venda={v} dados={dados} setDados={setDados} /></span>
                     <span style={{ color: COLORS.cinzaEscuro, flex: 1 }}>
                       {nomeDoCliente(dados, v.lojaId)}
                       {v.grupoEntregaId && (
@@ -6595,6 +6870,8 @@ const Romaneio = ({ dados, setDados }) => {
 
 const Compras = ({ dados, setDados }) => {
   const [modal, setModal] = useState(false);
+  // Id da compra aberta para edição; null = lançando uma nova.
+  const [editandoId, setEditandoId] = useState(null);
   const [form, setForm] = useState({ data: hojeISO(), fornecedorId: "", fruta: "Laranja Pera", pesoKg: "", valorKg: "", observacao: "" });
   // Compra-se só o que tem estoque: as frutas da Carvalho Cruz.
   const frutas = useMemo(() => frutasComEstoque(dados), [dados]);
@@ -6687,7 +6964,7 @@ const Compras = ({ dados, setDados }) => {
     filtros.fornecedor && (filtros.fornecedor === "-" ? "sem fornecedor" : nomeFornecedor(filtros.fornecedor)),
   ].filter(Boolean).join(" · ");
 
-  const exportar = (formato) => {
+  const exportar = () => {
     const tabelas = [
       ...DIMENSOES_COMPRA.map((d) => tabelaExportavel(`Por ${d.rotulo}`, `Compras por ${d.rotulo.toLowerCase()}`,
         colunasCompra(d.rotulo), agruparCompras(d.chave, d.nome).sort((a, b) => b.valor - a.valor))),
@@ -6704,9 +6981,7 @@ const Compras = ({ dados, setDados }) => {
         })),
       },
     ];
-    return formato === "xlsx"
-      ? exportarXlsx("compras-carvalho-cruz", tabelas)
-      : exportarPdf("compras-carvalho-cruz", `Compras — ${descricaoRecorte}`, tabelas);
+    return { arquivo: nomeComPeriodo("compras-cvc", intervalo), titulo: `Compras — ${descricaoRecorte}`, tabelas };
   };
 
   const totalPrevia = (Number(form.pesoKg) || 0) * (Number(form.valorKg) || 0);
@@ -6714,13 +6989,32 @@ const Compras = ({ dados, setDados }) => {
 
   const fechar = () => {
     setModal(false);
+    setEditandoId(null);
     setForm({ data: hojeISO(), fornecedorId: "", fruta: "Laranja Pera", pesoKg: "", valorKg: "", observacao: "" });
+  };
+
+  const editar = (c) => {
+    setForm({
+      data: c.data, fornecedorId: c.fornecedorId ?? "", fruta: c.fruta,
+      pesoKg: String(c.pesoKg), valorKg: String(c.valorKg), observacao: c.observacao ?? "",
+    });
+    setEditandoId(c.id);
+    setModal(true);
   };
 
   const salvar = () => {
     if (!podeSalvar) return;
     const pesoKg = Number(form.pesoKg);
     const valorKg = Number(form.valorKg);
+    if (editandoId) {
+      // Mantém o resto da compra (comprovante, criadoEm…) e refaz o total.
+      setDados((d) => ({
+        ...d,
+        compras: d.compras.map((x) => (x.id === editandoId ? { ...x, ...form, pesoKg, valorKg, total: pesoKg * valorKg } : x)),
+      }));
+      fechar();
+      return;
+    }
     const nova = {
       ...form,
       id: novoId(),
@@ -6798,7 +7092,7 @@ const Compras = ({ dados, setDados }) => {
           linhas={agruparCompras(dim.chave, dim.nome)}
           colunas={colunasCompra(dim.rotulo)}
           ordemInicial={dimensao === "mes" ? "id" : "valor"}
-          acoes={<BotoesExportar aoExportarXlsx={() => exportar("xlsx")} aoExportarPdf={() => exportar("pdf")} />}
+          acoes={<MenuExportar gerar={exportar} />}
         />
       </div>
 
@@ -6830,6 +7124,12 @@ const Compras = ({ dados, setDados }) => {
                   <td style={{ padding: "13px 14px", fontWeight: 700, color: COLORS.laranjaEscuro, whiteSpace: "nowrap" }}>{brl(c.total)}</td>
                   <td style={{ padding: "13px 14px" }}><LinkComprovante caminho={c.comprovantePath} nome={c.comprovanteNome} /></td>
                   <td style={{ padding: "13px 14px" }}>
+                    <button onClick={() => editar(c)} title="Editar compra"
+                      style={{ background: "none", border: "none", cursor: "pointer", opacity: 0.6, padding: 2, marginRight: 6 }}
+                      onMouseEnter={(e) => (e.currentTarget.style.opacity = "1")}
+                      onMouseLeave={(e) => (e.currentTarget.style.opacity = "0.6")}>
+                      <Icon name="edit" color={COLORS.verde} size={15} />
+                    </button>
                     <button onClick={() => remover(c)} title="Remover compra"
                       style={{ background: "none", border: "none", cursor: "pointer", opacity: 0.4, padding: 2 }}
                       onMouseEnter={(e) => (e.currentTarget.style.opacity = "1")}
@@ -6850,17 +7150,17 @@ const Compras = ({ dados, setDados }) => {
       </Card>
 
       {modal && (
-        <Modal title="Nova Compra" onClose={fechar}>
+        <Modal title={editandoId ? "Editar Compra" : "Nova Compra"} onClose={fechar}>
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
               <Input label="Data *" type="date" value={form.data} onChange={(e) => setForm((f) => ({ ...f, data: e.target.value }))} />
               <Select label="Fornecedor" value={form.fornecedorId} onChange={(e) => setForm((f) => ({ ...f, fornecedorId: e.target.value }))}
                 options={[{ value: "", label: "Selecione..." },
-                  ...dados.fornecedores.filter((f) => f.status === "ativo").map((f) => ({ value: f.id, label: f.nome }))]} />
+                  ...dados.fornecedores.filter((f) => f.status === "ativo" || f.id === form.fornecedorId).map((f) => ({ value: f.id, label: f.nome }))]} />
             </div>
 
             <Select label="Fruta *" value={form.fruta} onChange={(e) => setForm((f) => ({ ...f, fruta: e.target.value }))}
-              options={frutas.map((v) => ({ value: v, label: v }))} />
+              options={(frutas.includes(form.fruta) ? frutas : [form.fruta, ...frutas]).map((v) => ({ value: v, label: v }))} />
             <div style={{ fontSize: 12, color: COLORS.cinza, marginTop: -8 }}>
               A compra entra pela fruta. A laranja pera que chega vira tanto agranel quanto saco.
             </div>
@@ -6880,7 +7180,7 @@ const Compras = ({ dados, setDados }) => {
 
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 8 }}>
               <Btn variant="secondary" onClick={fechar}>Cancelar</Btn>
-              <Btn onClick={salvar} style={{ opacity: podeSalvar ? 1 : 0.5 }}>Registrar Compra</Btn>
+              <Btn onClick={salvar} style={{ opacity: podeSalvar ? 1 : 0.5 }}>{editandoId ? "Salvar alterações" : "Registrar Compra"}</Btn>
             </div>
           </div>
         </Modal>
@@ -6895,7 +7195,7 @@ const Compras = ({ dados, setDados }) => {
 // data/descrição/valor. Aqui é uma lista só, com a categoria como campo — o
 // que permite somar por mês e alimentar o DRE sem fórmula nenhuma.
 
-const Despesas = ({ dados, setDados, caixa, aoMudarCaixa, lancarAgora, aoLancar }) => {
+const Despesas = ({ dados, setDados, caixa, aoMudarCaixa, aoEnviarParaCaixa, lancarAgora, aoLancar }) => {
   const [modal, setModal] = useState(false);
   const [form, setForm] = useState(formDespesaVazio);
   const { filtros, setFiltros, limpar, intervalo } = useFiltros("despesas", { periodo: "mes", agrupar: "dia" });
@@ -6934,29 +7234,32 @@ const Despesas = ({ dados, setDados, caixa, aoMudarCaixa, lancarAgora, aoLancar 
     return !v;
   });
 
-  // Todas as saídas numa lista só, cada uma dizendo de onde veio.
-  const saidas = useMemo(() => {
+  // Todas as saídas numa lista só, cada uma dizendo de onde veio. A tela
+  // respeita o "incluir combustível e folha"; a exportação completa usa tudo.
+  const todasSaidas = useMemo(() => {
     const nomeVeiculo = new Map((dados.veiculos ?? []).map((v) => [v.id, [v.nome, v.placa].filter(Boolean).join(" ")]));
     const lista = dados.despesas.map((d) => ({ ...d, origem: "despesa" }));
-    if (incluirOutros) {
-      for (const a of dados.abastecimentos) {
-        lista.push({
-          id: `comb-${a.id}`, data: a.data, categoria: "Combustível", origem: "combustivel", valor: a.valor,
-          comprovantePath: a.comprovantePath, comprovanteNome: a.comprovanteNome,
-          descricao: [a.tipoCombustivel, a.litros ? `${String(a.litros).replace(".", ",")} L` : "", nomeVeiculo.get(a.veiculoId), a.motorista].filter(Boolean).join(" · "),
-        });
-      }
-      for (const p of dados.pagamentos) {
-        lista.push({
-          id: `folha-${p.id}`, data: p.data, origem: "folha", valor: p.valor,
-          comprovantePath: p.comprovantePath, comprovanteNome: p.comprovanteNome,
-          categoria: p.funcionarioTipo === "Diarista" ? "Diaristas" : "Funcionários",
-          descricao: [p.funcionarioNome, p.descricao].filter(Boolean).join(" — "),
-        });
-      }
+    for (const a of dados.abastecimentos) {
+      lista.push({
+        id: `comb-${a.id}`, data: a.data, categoria: "Combustível", origem: "combustivel", valor: a.valor,
+        comprovantePath: a.comprovantePath, comprovanteNome: a.comprovanteNome,
+        descricao: [a.tipoCombustivel, a.litros ? `${String(a.litros).replace(".", ",")} L` : "", nomeVeiculo.get(a.veiculoId), a.motorista].filter(Boolean).join(" · "),
+      });
+    }
+    for (const p of dados.pagamentos) {
+      lista.push({
+        id: `folha-${p.id}`, data: p.data, origem: "folha", valor: p.valor,
+        comprovantePath: p.comprovantePath, comprovanteNome: p.comprovanteNome,
+        categoria: p.funcionarioTipo === "Diarista" ? "Diaristas" : "Funcionários",
+        descricao: [p.funcionarioNome, p.descricao].filter(Boolean).join(" — "),
+      });
     }
     return lista;
-  }, [dados.despesas, dados.abastecimentos, dados.pagamentos, dados.veiculos, incluirOutros]);
+  }, [dados.despesas, dados.abastecimentos, dados.pagamentos, dados.veiculos]);
+  const saidas = useMemo(
+    () => (incluirOutros ? todasSaidas : todasSaidas.filter((d) => d.origem === "despesa")),
+    [todasSaidas, incluirOutros],
+  );
 
   const categorias = useMemo(() => {
     const extras = [...new Set(saidas.map((d) => d.categoria))].filter((c) => !CATEGORIAS_DESPESA.includes(c)).sort();
@@ -7036,7 +7339,7 @@ const Despesas = ({ dados, setDados, caixa, aoMudarCaixa, lancarAgora, aoLancar 
 
   const descricaoRecorte = [rotuloIntervalo(intervalo), filtros.categoria].filter(Boolean).join(" · ");
 
-  const exportar = (formato) => {
+  const exportar = () => {
     const tabelas = [
       tabelaExportavel("Por categoria", `Por categoria — ${descricaoRecorte}`, colunasCategoria, porCategoria),
       {
@@ -7057,9 +7360,57 @@ const Despesas = ({ dados, setDados, caixa, aoMudarCaixa, lancarAgora, aoLancar 
         linhas: filtradas.map((d) => ({ data: formatarData(d.data), categoria: d.categoria, descricao: d.descricao ?? "", valor: brl(d.valor) })),
       },
     ];
-    return formato === "xlsx"
-      ? exportarXlsx("despesas-carvalho-cruz", tabelas)
-      : exportarPdf("despesas-carvalho-cruz", `Despesas — ${descricaoRecorte}`, tabelas);
+    return { arquivo: nomeComPeriodo("despesas-cvc", intervalo), titulo: `Despesas — ${descricaoRecorte}`, tabelas };
+  };
+
+  // Exportação completa: todas as saídas do período escolhido no próprio menu
+  // (despesas, combustível e folha), sem os filtros de categoria e busca da tela.
+  const exportarCompleto = (intv) => {
+    const ORIGEM = { despesa: "Despesa", combustivel: "Combustível", folha: "Folha de pagamento" };
+    const lista = todasSaidas
+      .filter((d) => noIntervalo(d.data, intv))
+      .sort((a, b) => String(a.data).localeCompare(String(b.data)) || String(a.categoria).localeCompare(String(b.categoria)));
+    const totalGeral = lista.reduce((s, d) => s + (Number(d.valor) || 0), 0);
+    const mapa = new Map();
+    for (const d of lista) {
+      const c = mapa.get(d.categoria) ?? { categoria: d.categoria, lancamentos: 0, total: 0 };
+      c.lancamentos += 1;
+      c.total += Number(d.valor) || 0;
+      mapa.set(d.categoria, c);
+    }
+    const resumo = [...mapa.values()].sort((a, b) => b.total - a.total)
+      .map((c) => ({ ...c, participacao: totalGeral ? `${((c.total / totalGeral) * 100).toFixed(1).replace(".", ",")}%` : "" }));
+    const rotulo = rotuloIntervalo(intv);
+    return {
+      arquivo: nomeComPeriodo("despesas-completas-cvc", intv),
+      titulo: `Despesas completas — ${rotulo}`,
+      tabelas: [
+        {
+          nome: "Lançamentos", titulo: `Lançamentos — ${rotulo} (${lista.length})`,
+          colunas: [
+            { chave: "data", rotulo: "Data" }, { chave: "categoria", rotulo: "Categoria" },
+            { chave: "descricao", rotulo: "Descrição" }, { chave: "origem", rotulo: "Origem" },
+            { chave: "valor", rotulo: "Valor", tipo: "moeda" }, { chave: "comprovante", rotulo: "Comprovante" },
+          ],
+          linhas: [
+            ...lista.map((d) => ({
+              data: formatarData(d.data), categoria: d.categoria, descricao: d.descricao ?? "",
+              origem: ORIGEM[d.origem] ?? d.origem, valor: Number(d.valor) || 0,
+              comprovante: d.comprovantePath ? "Sim" : "Não",
+            })),
+            { data: "Total", categoria: "", descricao: "", origem: "", valor: totalGeral, comprovante: "" },
+          ],
+        },
+        {
+          nome: "Por categoria", titulo: `Por categoria — ${rotulo}`,
+          colunas: [
+            { chave: "categoria", rotulo: "Categoria" }, { chave: "lancamentos", rotulo: "Lançamentos", tipo: "numero" },
+            { chave: "total", rotulo: "Total", tipo: "moeda" }, { chave: "participacao", rotulo: "% do total" },
+          ],
+          linhas: [...resumo, { categoria: "Total", lancamentos: lista.length, total: totalGeral, participacao: totalGeral ? "100%" : "" }],
+        },
+      ],
+    };
   };
 
   // Despesa com comprovante precisa dizer do que se trata: o comprovante do
@@ -7158,13 +7509,60 @@ const Despesas = ({ dados, setDados, caixa, aoMudarCaixa, lancarAgora, aoLancar 
       : "Comprovante anexado, mas não consegui ler o valor e a data nele: preencha à mão.");
   };
 
-  const escolherComprovante = (e) => {
-    const arquivo = e.target.files?.[0];
-    e.target.value = "";
-    if (!arquivo) return;
+  const anexarArquivo = (arquivo) => {
     setAnexo({ nome: arquivo.name, arquivo, caminho: null });
     trocarPrevia({ url: URL.createObjectURL(arquivo), pdf: ehPdfArquivo(arquivo.name, arquivo.type), local: true });
     lerEPreencher(arquivo);
+  };
+
+  const escolherComprovante = (e) => {
+    const arquivo = e.target.files?.[0];
+    e.target.value = "";
+    if (arquivo) anexarArquivo(arquivo);
+  };
+
+  // PIX feito pelo computador: o banco baixa um PDF. Arrastar (ou escolher)
+  // aqui abre o lançamento já com ele lido — falta só dizer do que é a despesa.
+  // Vários de uma vez: o primeiro abre agora e o resto vai para a caixa de
+  // entrada, para lançar um a um.
+  const [arrastandoPix, setArrastandoPix] = useState(false);
+  const [avisoPix, setAvisoPix] = useState("");
+  const receberPix = async (lista) => {
+    const arquivos = [...(lista ?? [])].filter((a) => ehPdfArquivo(a.name, a.type) || a.type?.startsWith("image/"));
+    if (!arquivos.length) {
+      setAvisoPix("Escolha o PDF (ou a foto) do comprovante do PIX.");
+      return;
+    }
+    const [primeiro, ...resto] = arquivos;
+    if (!modal) {
+      setForm(formDespesaVazio());
+      anexarArquivo(primeiro);
+      setModal(true);
+    } else {
+      resto.unshift(primeiro);
+    }
+    if (!resto.length) {
+      setAvisoPix("");
+      return;
+    }
+    setAvisoPix(`Guardando ${resto.length} comprovante(s) na caixa de entrada…`);
+    const enviados = [];
+    const falhas = [];
+    for (const arquivo of resto) {
+      try {
+        enviados.push(await enviarParaCaixa(arquivo));
+      } catch (err) {
+        falhas.push(`${arquivo.name}: ${err.message ?? err}`);
+      }
+    }
+    if (enviados.length) {
+      aoEnviarParaCaixa(enviados);
+      aoMudarCaixa();
+    }
+    setAvisoPix([
+      enviados.length && `${enviados.length} comprovante(s) ficaram em "Comprovantes recebidos", logo abaixo — lance um a um.`,
+      falhas.length && `Não consegui guardar: ${falhas.join("; ")}`,
+    ].filter(Boolean).join(" "));
   };
 
   // Lançar um comprovante da caixa: abre a despesa já com ele anexado e lido.
@@ -7301,6 +7699,30 @@ const Despesas = ({ dados, setDados, caixa, aoMudarCaixa, lancarAgora, aoLancar 
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      {supabaseConfigurado && (
+        <Card>
+          <h4 style={{ margin: "0 0 4px", color: COLORS.cinzaEscuro, fontSize: 15 }}>Comprovante de PIX</h4>
+          <p style={{ margin: "0 0 12px", fontSize: 12.5, color: COLORS.cinza }}>
+            Fez o PIX pelo computador? Anexe o PDF que o banco gerou: o app lê valor, data e favorecido, e você só diz do que é a despesa.
+          </p>
+          <label
+            onDragOver={(e) => { e.preventDefault(); setArrastandoPix(true); }}
+            onDragLeave={() => setArrastandoPix(false)}
+            onDrop={(e) => { e.preventDefault(); setArrastandoPix(false); receberPix(e.dataTransfer.files); }}
+            style={{
+              display: "flex", alignItems: "center", justifyContent: "center", gap: 8, padding: "22px 14px", borderRadius: 10, cursor: "pointer",
+              textAlign: "center", fontSize: 14, fontWeight: 600, color: COLORS.cinzaEscuro,
+              border: `2px dashed ${arrastandoPix ? COLORS.verde : COLORS.cinzaClaro}`,
+              background: arrastandoPix ? COLORS.verdePale : COLORS.creme,
+            }}>
+            <input type="file" accept={TIPOS_COMPROVANTE} multiple style={{ display: "none" }}
+              onChange={(e) => { const lista = [...(e.target.files ?? [])]; e.target.value = ""; receberPix(lista); }} />
+            📄 Arraste aqui o PDF do PIX, ou clique para escolher
+          </label>
+          {avisoPix && <p style={{ margin: "8px 0 0", fontSize: 12.5, color: COLORS.cinza }}>{avisoPix}</p>}
+        </Card>
+      )}
+
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <button type="button" title="Mês anterior" style={{ ...botaoMes, opacity: posMes >= 0 && posMes < opcoesMes.length - 1 ? 1 : 0.4 }}
           disabled={!(posMes >= 0 && posMes < opcoesMes.length - 1)} onClick={() => irParaMes(opcoesMes[posMes + 1])}>◀</button>
@@ -7350,7 +7772,7 @@ const Despesas = ({ dados, setDados, caixa, aoMudarCaixa, lancarAgora, aoLancar 
         subtitulo={descricaoRecorte}
         linhas={porCategoria}
         colunas={colunasCategoria}
-        acoes={<BotoesExportar aoExportarXlsx={() => exportar("xlsx")} aoExportarPdf={() => exportar("pdf")} />}
+        acoes={<MenuExportar gerar={exportar} />}
       />
 
       {porCategoria.length > 0 && grupos.length > 0 && (
@@ -7402,7 +7824,7 @@ const Despesas = ({ dados, setDados, caixa, aoMudarCaixa, lancarAgora, aoLancar 
             Comprovantes recebidos ({caixaPendente.length})
           </h4>
           <p style={{ margin: "0 0 12px", fontSize: 12.5, color: COLORS.cinza }}>
-            Chegaram pelo Atalho do iPhone. Toque em Lançar, confira o valor e escolha a categoria.
+            Chegaram pelo Atalho do iPhone ou foram anexados aqui. Toque em Lançar, confira o valor, escolha a categoria e diga do que é.
           </p>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {caixaPendente.map((c) => (
@@ -7426,7 +7848,11 @@ const Despesas = ({ dados, setDados, caixa, aoMudarCaixa, lancarAgora, aoLancar 
         <div style={{ flex: "1 1 240px", maxWidth: 360 }}>
           <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar na descrição…" />
         </div>
-        <Btn icon="plus" onClick={() => setModal(true)}>Nova Despesa</Btn>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <MenuExportar comPeriodo periodoInicial={PERIODOS.some((p) => p.value === filtros.periodo) ? filtros.periodo : "mes"} rotulo="Exportar despesas"
+            gerar={exportarCompleto} />
+          <Btn icon="plus" onClick={() => setModal(true)}>Nova Despesa</Btn>
+        </div>
       </div>
 
       {chipsCategoria.length > 0 && (
@@ -7639,7 +8065,7 @@ const Despesas = ({ dados, setDados, caixa, aoMudarCaixa, lancarAgora, aoLancar 
                 )}
               </>
             )}
-            {destino !== "posto" && <Input label={exigeDescricao ? "Descrição * (do que é este pagamento?)" : destino === "compra" ? "Observação" : "Descrição"} value={form.descricao} onChange={(e) => setForm((f) => ({ ...f, descricao: e.target.value }))} placeholder="Frete do carro, manutenção, almoço…" />}
+            {destino !== "posto" && <Input label={exigeDescricao ? "Do que é a despesa? *" : destino === "compra" ? "Observação" : "Descrição"} value={form.descricao} onChange={(e) => setForm((f) => ({ ...f, descricao: e.target.value }))} placeholder="Frete do carro, manutenção, almoço…" />}
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 8 }}>
               <Btn variant="secondary" onClick={fechar}>Cancelar</Btn>
               <Btn onClick={salvar} style={{ opacity: podeSalvar && !salvando && !lendoAnexo ? 1 : 0.5 }}>{salvando ? "Enviando…" : form.id ? "Salvar Alterações" : destino === "despesa" ? "Registrar Despesa" : `Registrar ${form.categoria === CAT_FOLHA ? "pagamento" : form.categoria === CAT_COMPRA ? "compra" : "pagamento do posto"}`}</Btn>
@@ -7660,6 +8086,7 @@ const Despesas = ({ dados, setDados, caixa, aoMudarCaixa, lancarAgora, aoLancar 
 // digitar km numa tela pensada para "categoria + descrição + valor".
 
 const Combustivel = ({ dados, setDados, podeGerir }) => {
+  const { usuario } = useAuth();
   const [modalVeiculo, setModalVeiculo] = useState(false);
   const [modalAbastecimento, setModalAbastecimento] = useState(false);
   const [formVeiculo, setFormVeiculo] = useState({ nome: "", placa: "", modelo: "" });
@@ -7685,23 +8112,27 @@ const Combustivel = ({ dados, setDados, podeGerir }) => {
       : []),
   ];
 
-  const comKm = useMemo(() => abastecimentosComKm(dados.abastecimentos), [dados.abastecimentos]);
+  // O que o motorista lança pelo app chega «pendente»: só entra nas contas
+  // (e na tabela) depois de confirmado aqui. Recusado não entra nunca.
+  const validos = useMemo(() => dados.abastecimentos.filter(abastecimentoValido), [dados.abastecimentos]);
+  const aConfirmar = dados.abastecimentos.filter(abastecimentoPendente).sort(ordenarPorCriacao);
+  const comKm = useMemo(() => abastecimentosComKm(validos), [validos]);
   const ordenados = [...comKm].sort(ordenarPorCriacao);
   const mesesAbastecimento = useMemo(
-    () => [...new Set(dados.abastecimentos.filter((a) => a.data).map((a) => mesDe(a.data)))].sort().reverse(),
-    [dados.abastecimentos],
+    () => [...new Set(validos.filter((a) => a.data).map((a) => mesDe(a.data)))].sort().reverse(),
+    [validos],
   );
   const filtrados = ordenados
     .filter((a) => filtroVeiculo === "Todos" || a.veiculoId === filtroVeiculo)
     .filter((a) => !filtroMes || mesDe(a.data) === filtroMes);
   // Os cards seguem o mês escolhido; o km rodado de cada abastecimento continua
   // vindo da lista completa (precisa do abastecimento anterior).
-  const doMes = filtroMes ? dados.abastecimentos.filter((a) => mesDe(a.data) === filtroMes) : dados.abastecimentos;
+  const doMes = filtroMes ? validos.filter((a) => mesDe(a.data) === filtroMes) : validos;
 
   const totalGasto = doMes.reduce((s, a) => s + a.valor, 0);
   const totalLitros = doMes.reduce((s, a) => s + a.litros, 0);
   // O que ainda se deve ao posto: abastecimentos lançados e não quitados.
-  const emAbertoPosto = dados.abastecimentos.filter((a) => !a.pagoEm);
+  const emAbertoPosto = validos.filter((a) => !a.pagoEm);
   const totalEmAberto = emAbertoPosto.reduce((s, a) => s + a.valor, 0);
 
   // Km/l e custo/km médios só entram com quilometragem válida — o primeiro
@@ -7714,7 +8145,7 @@ const Combustivel = ({ dados, setDados, podeGerir }) => {
   const custoPorKmMedio = kmRodadoTotal > 0 ? valorComKm / kmRodadoTotal : 0;
 
   const mesAtual = mesDe(hojeISO());
-  const totalMes = dados.abastecimentos
+  const totalMes = validos
     .filter((a) => mesDe(a.data) === mesAtual)
     .reduce((s, a) => s + a.valor, 0);
 
@@ -7787,6 +8218,22 @@ const Combustivel = ({ dados, setDados, podeGerir }) => {
     }));
   };
 
+  // Conferir o lançamento do motorista com a foto do cupom: confirmar faz ele
+  // contar; recusar tira das contas e mostra o motivo no app do motorista.
+  const decidirAbastecimento = (a, confirmacao, recusaMotivo = "") => {
+    setDados((d) => ({
+      ...d,
+      abastecimentos: d.abastecimentos.map((x) => (x.id === a.id
+        ? { ...x, confirmacao, confirmadoEm: new Date().toISOString(), confirmadoPor: usuario?.id ?? "", recusaMotivo }
+        : x)),
+    }));
+  };
+  const recusarAbastecimento = (a) => {
+    const motivo = prompt(`Recusar o abastecimento de ${nomeVeiculo(a.veiculoId)} em ${formatarData(a.data)}?\nDiga o motivo (o motorista vê no app):`);
+    if (motivo === null) return;
+    decidirAbastecimento(a, "recusado", motivo.trim());
+  };
+
   const removerAbastecimento = (a) => {
     if (confirm(`Remover o abastecimento de ${nomeVeiculo(a.veiculoId)} em ${formatarData(a.data)}?`)) {
       setDados((d) => ({ ...d, abastecimentos: d.abastecimentos.filter((x) => x.id !== a.id) }));
@@ -7812,6 +8259,37 @@ const Combustivel = ({ dados, setDados, podeGerir }) => {
           value={kmPorLitroMedio > 0 ? kmPorLitroMedio.toFixed(2).replace(".", ",") : "—"}
           sub={custoPorKmMedio > 0 ? `${brl(custoPorKmMedio)} / km` : "sem km suficiente"} color={COLORS.verde} />
       </div>
+
+      {aConfirmar.length > 0 && (
+        <Card style={{ padding: 0, overflow: "hidden", borderLeft: `4px solid ${COLORS.laranja}` }}>
+          <div style={{ padding: "16px 20px 10px" }}>
+            <h3 style={{ margin: 0, fontSize: 16, color: COLORS.cinzaEscuro }}>Lançados pelos motoristas — confirmar ({aConfirmar.length})</h3>
+            <p style={{ margin: "3px 0 0", fontSize: 12.5, color: COLORS.cinza }}>
+              Confira com a foto do cupom. Só entram no resultado, no km/l e na conta do posto depois de confirmados. Para corrigir um número, edite antes de confirmar.
+            </p>
+          </div>
+          {aConfirmar.map((a) => (
+            <div key={a.id} style={{ borderTop: `1px solid ${COLORS.cinzaClaro}`, padding: "12px 20px", display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
+              <div style={{ flex: 1, minWidth: 220 }}>
+                <div style={{ fontWeight: 700, color: COLORS.cinzaEscuro, fontSize: 14 }}>
+                  {formatarData(a.data)} · {nomeVeiculo(a.veiculoId)} · {a.motorista || "—"}
+                </div>
+                <div style={{ fontSize: 12.5, color: COLORS.cinza, marginTop: 2 }}>
+                  {a.tipoCombustivel} · {a.kmAtual.toLocaleString("pt-BR")} km · {a.litros.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} L × {brl(a.precoLitro)} = <strong style={{ color: COLORS.laranjaEscuro }}>{brl(a.valor)}</strong>
+                  {" · cupom "}<LinkComprovante caminho={a.cupomPath} nome={a.cupomNome || "Cupom do posto"} />
+                </div>
+              </div>
+              {podeGerir && (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <Btn variant="secondary" icon="edit" onClick={() => editarAbastecimento(a)}>Editar</Btn>
+                  <Btn variant="secondary" icon="close" onClick={() => recusarAbastecimento(a)}>Recusar</Btn>
+                  <Btn icon="check" onClick={() => decidirAbastecimento(a, "confirmado")}>Confirmar</Btn>
+                </div>
+              )}
+            </div>
+          ))}
+        </Card>
+      )}
 
       {/* Veículos da frota */}
       <Card style={{ padding: 0, overflow: "hidden" }}>
@@ -7855,6 +8333,7 @@ const Combustivel = ({ dados, setDados, podeGerir }) => {
           { value: "", label: "Todos os meses" },
           ...mesesAbastecimento.map((m) => ({ value: m, label: nomeDoMes(m) })),
         ]} />
+        <ExportarSecao secao="combustivel" dados={dados} arquivo="combustivel-cvc" titulo="Combustível" />
         {podeGerir && (
           <Btn icon="plus" onClick={abrirAbastecimento} disabled={veiculosAtivos.length === 0}>
             Registrar Abastecimento
@@ -7873,7 +8352,7 @@ const Combustivel = ({ dados, setDados, podeGerir }) => {
           <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 780 }}>
             <thead style={{ background: COLORS.cinzaClaro }}>
               <tr>
-                {["Data", "Veículo", "Motorista", "Combustível", "Km atual", "Km rodado", "Litros", "R$ / L", "Valor", "Km / L", "$ / km", "Posto", ""].map((h) => (
+                {["Data", "Veículo", "Motorista", "Combustível", "Km atual", "Km rodado", "Litros", "R$ / L", "Valor", "Km / L", "$ / km", "Cupom", "Posto", ""].map((h) => (
                   <th key={h} style={{ textAlign: "left", fontSize: 11.5, color: COLORS.cinza, padding: "10px 14px", fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, whiteSpace: "nowrap" }}>{h}</th>
                 ))}
               </tr>
@@ -7892,6 +8371,10 @@ const Combustivel = ({ dados, setDados, podeGerir }) => {
                   <td style={{ padding: "11px 14px", fontWeight: 700, color: COLORS.laranjaEscuro, whiteSpace: "nowrap" }}>{brl(a.valor)}</td>
                   <td style={{ padding: "11px 14px", color: COLORS.verde, fontSize: 13, whiteSpace: "nowrap" }}>{a.kmPorLitro ? a.kmPorLitro.toFixed(2).replace(".", ",") : "—"}</td>
                   <td style={{ padding: "11px 14px", color: COLORS.cinza, fontSize: 13, whiteSpace: "nowrap" }}>{a.custoPorKm ? brl(a.custoPorKm) : "—"}</td>
+                  <td style={{ padding: "11px 14px", fontSize: 12.5, whiteSpace: "nowrap" }}>
+                    <LinkComprovante caminho={a.cupomPath} nome={a.cupomNome || "Cupom do posto"} />
+                    {a.lancadoPeloMotorista && <span title="Lançado pelo motorista no app" style={{ marginLeft: 6, fontSize: 11, color: COLORS.azul, fontWeight: 600 }}>app</span>}
+                  </td>
                   <td style={{ padding: "11px 14px", fontSize: 12.5, whiteSpace: "nowrap" }}>
                     {a.pagoEm ? (
                       <span style={{ color: COLORS.verde }}>
@@ -8232,9 +8715,12 @@ const FolhaPagamento = ({ dados, setDados, podeGerir, podeRemover }) => {
           <h3 style={{ margin: 0, fontSize: 16, color: COLORS.cinzaEscuro }}>Folha de {mesHistorico === "todos" ? "todos os meses" : nomeDoMes(mesHistorico)}</h3>
           <p style={{ margin: "3px 0 0", fontSize: 12.5, color: COLORS.cinza }}>Escolha o mês para ver os pagamentos e quem ainda não recebeu.</p>
         </div>
+        <div style={{ display: "flex", alignItems: "flex-end", gap: 8, flexWrap: "wrap" }}>
+        <ExportarSecao secao="folha" dados={dados} arquivo="folha-cvc" titulo="Folha de pagamento" />
         <div style={{ minWidth: 170 }}>
           <Select label="Mês" value={mesHistorico} onChange={(e) => { setMesHistorico(e.target.value); setPessoaAberta(null); }}
             options={[...mesesComPagamento.map((m) => ({ value: m, label: nomeDoMes(m) })), { value: "todos", label: "Todos os meses" }]} />
+        </div>
         </div>
       </div>
 
@@ -8580,11 +9066,14 @@ const Financeiro = ({ dados }) => {
   const frutas = useMemo(() => frutasDe(dados), [dados]);
   const [dimensao, setDimensao] = useState("cliente");
 
-  const recorte = useMemo(() => dreDoRecorte(dados, filtros, intervalo, filtros.agrupar), [dados, filtros, intervalo]);
+  // A mesma escolha do Painel de quais despesas entram no resultado.
+  const { despesasFora, setDespesasFora, categoriasSaida, filtrosDre, valorDespesasFora } =
+    useDespesasNoResultado(dados, filtros, intervalo);
+  const recorte = useMemo(() => dreDoRecorte(dados, filtrosDre, intervalo, filtros.agrupar), [dados, filtrosDre, intervalo, filtros.agrupar]);
   const anterior = useMemo(() => {
     const ant = intervaloAnterior(intervalo);
-    return ant ? dreDoRecorte(dados, filtros, ant, "ano").total : null;
-  }, [dados, filtros, intervalo]);
+    return ant ? dreDoRecorte(dados, filtrosDre, ant, "ano").total : null;
+  }, [dados, filtrosDre, intervalo]);
   const acumulado = recorte.total;
   const dre = recorte.linhas;
   const parcial = recorte.parcial;
@@ -8699,6 +9188,7 @@ const Financeiro = ({ dados }) => {
 
   const colunasReceber = [
     { chave: "pedido", rotulo: "Pedido" },
+    { chave: "nf", rotulo: "NF" },
     { chave: "cliente", rotulo: "Cliente" },
     { chave: "emissao", rotulo: "Emissão" },
     { chave: "prazo", rotulo: "Prazo" },
@@ -8707,6 +9197,7 @@ const Financeiro = ({ dados }) => {
   ];
   const linhasReceber = aReceber.map((v) => ({
     pedido: `#${v.numero ?? "—"}`,
+    nf: nfDoPedido(dados, v),
     cliente: nomeDoCliente(dados, v.lojaId),
     emissao: formatarData(v.data),
     prazo: rotuloPrazo(v.prazoDias),
@@ -8727,8 +9218,11 @@ const Financeiro = ({ dados }) => {
     { nome: "Contas a Receber", titulo: "Contas a Receber", colunas: colunasReceber, linhas: linhasReceber },
   ];
   const arquivoFinanceiro = filtros.empresa ? `financeiro-${filtros.empresa.replace("_", "-")}` : "financeiro-cvc";
-  const exportarFinanceiroXlsx = () => exportarXlsx(arquivoFinanceiro, tabelasFinanceiro());
-  const exportarFinanceiroPdf = () => exportarPdf(arquivoFinanceiro, `Relatório Financeiro — ${descricaoRecorte}`, tabelasFinanceiro());
+  const gerarFinanceiro = () => ({
+    arquivo: nomeComPeriodo(arquivoFinanceiro, intervalo),
+    titulo: `Relatório Financeiro — ${descricaoRecorte}`,
+    tabelas: tabelasFinanceiro(),
+  });
 
   const pontosDinheiro = pontosDoRecorte(dre, filtros.agrupar, (l) => (parcial
     ? { receita: l?.receita ?? 0, custo: l?.custo ?? 0, margemBruta: l?.margemBruta ?? 0 }
@@ -8763,6 +9257,12 @@ const Financeiro = ({ dados }) => {
         <Indicador rotulo="A receber hoje" valor={brl(totalPendente)} sub={`${aReceber.length} pendências, de qualquer data`} cor={COLORS.laranja} />
         <Indicador rotulo="Vencido" valor={brl(vencidas.reduce((s, v) => s + v.total, 0))} sub={`${vencidas.length} conta(s) em atraso`} cor={COLORS.vermelho} />
       </div>
+
+      {!parcial && (!filtros.empresa || filtros.empresa === EMPRESA_PADRAO) && (
+        <Card>
+          <EscolhaDespesas categorias={categoriasSaida} fora={despesasFora} setFora={setDespesasFora} valorFora={valorDespesasFora} semLinha />
+        </Card>
+      )}
 
       {dre.length === 0 ? (
         <Card style={{ textAlign: "center", color: COLORS.cinza, padding: 40 }}>
@@ -8818,7 +9318,7 @@ const Financeiro = ({ dados }) => {
                       : "Receita − despesas − mercadoria − taxas dos clientes (IFCO, CD, antecipação). A mercadoria é a que foi comprada no período, não o custo do que saiu — é o método da sua planilha."}
                 </p>
               </div>
-              <BotoesExportar aoExportarXlsx={exportarFinanceiroXlsx} aoExportarPdf={exportarFinanceiroPdf} />
+              <MenuExportar gerar={gerarFinanceiro} />
             </div>
             <TabelaRolavel>
               <table style={{ width: "100%", borderCollapse: "collapse", minWidth: parcial ? 760 : 1060 }}>
@@ -8935,7 +9435,7 @@ const Financeiro = ({ dados }) => {
               <tbody>
                 {aReceber.map((v) => (
                   <tr key={v.id} style={{ borderTop: `1px solid ${COLORS.cinzaClaro}` }}>
-                    <td style={{ padding: "11px 0", fontSize: 13, color: COLORS.cinza }}>#{v.numero ?? "—"}</td>
+                    <td style={{ padding: "11px 0", fontSize: 13, color: COLORS.cinza }}><NumeroPedido venda={v} dados={dados} /></td>
                     <td style={{ padding: "11px 8px", fontSize: 14, color: COLORS.cinzaEscuro }}>{nomeDoCliente(dados, v.lojaId)}</td>
                     <td style={{ padding: "11px 8px", fontSize: 13, color: COLORS.cinza, whiteSpace: "nowrap" }}>{formatarData(v.data)}</td>
                     <td style={{ padding: "11px 8px", fontSize: 13, color: COLORS.cinza, whiteSpace: "nowrap" }}>{rotuloPrazo(v.prazoDias)}</td>
@@ -8982,14 +9482,21 @@ const Cobranca = ({ dados, setDados }) => {
   const ontem = vencimentoDe(hoje, -1);
   const [dia, setDia] = useState(ontem);
   const [janela, setJanela] = useState(7);
+  // Vendas marcadas na caixinha para responder de uma vez só.
+  const [marcadas, setMarcadas] = useState(() => new Set());
 
-  const conferir = (id, pagou) =>
+  const conferirVarias = (ids, pagou) => {
+    const alvo = new Set(ids);
     setDados((d) => ({
       ...d,
       vendas: d.vendas.map((v) =>
-        v.id === id ? { ...v, status: pagou ? "pago" : "pendente", cobrancaConferidaEm: hoje } : v
+        alvo.has(v.id) ? { ...v, status: pagou ? "pago" : "pendente", cobrancaConferidaEm: hoje } : v
       ),
     }));
+    setMarcadas((m) => new Set([...m].filter((id) => !alvo.has(id))));
+  };
+
+  const conferir = (id, pagou) => conferirVarias([id], pagou);
 
   const desfazer = (id) =>
     setDados((d) => ({
@@ -9068,11 +9575,62 @@ const Cobranca = ({ dados, setDados }) => {
     );
   };
 
-  const tabela = (vendas, mostrarAtraso = false, aVencerModo = false) => (
+  const semResposta = (v) => v.status === "pendente" && !v.cobrancaConferidaEm;
+
+  const alternar = (id) =>
+    setMarcadas((m) => {
+      const n = new Set(m);
+      if (n.has(id)) n.delete(id); else n.add(id);
+      return n;
+    });
+
+  // Barra com "marcar todas" e as respostas em lote. Só entra o que ainda
+  // está sem resposta — o que já foi conferido segue com o botão da linha.
+  const emLote = (vendas) => {
+    const abertas = vendas.filter(semResposta);
+    if (abertas.length < 2) return null;
+    const escolhidas = abertas.filter((v) => marcadas.has(v.id));
+    const todas = escolhidas.length === abertas.length;
+    const responder = (pagou) => {
+      const resposta = pagou ? "PAGAS" : "NÃO PAGAS";
+      if (!confirm(`Marcar ${escolhidas.length} venda(s), ${brl(soma(escolhidas))}, como ${resposta}?`)) return;
+      conferirVarias(escolhidas.map((v) => v.id), pagou);
+    };
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12, padding: "8px 10px", background: COLORS.cinzaClaro, borderRadius: 8 }}>
+        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: COLORS.cinzaEscuro, cursor: "pointer" }}>
+          <input type="checkbox" checked={todas}
+            ref={(el) => { if (el) el.indeterminate = escolhidas.length > 0 && !todas; }}
+            onChange={() => setMarcadas((m) => {
+              const n = new Set(m);
+              abertas.forEach((v) => (todas ? n.delete(v.id) : n.add(v.id)));
+              return n;
+            })} />
+          Marcar todas ({abertas.length})
+        </label>
+        {escolhidas.length > 0 && (
+          <>
+            <span style={{ fontSize: 12.5, color: COLORS.cinza }}>
+              {escolhidas.length} marcada(s) · {brl(soma(escolhidas))}
+            </span>
+            <button onClick={() => responder(true)} style={botao(COLORS.verde, COLORS.verdePale)}>✓ Foram pagas</button>
+            <button onClick={() => responder(false)} style={botao(COLORS.vermelho, "#FFEBEE")}>✕ Não foram pagas</button>
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const tabela = (vendas, mostrarAtraso = false, aVencerModo = false) => {
+    const comCaixa = !aVencerModo && vendas.filter(semResposta).length >= 2;
+    return (
+    <>
+    {comCaixa && emLote(vendas)}
     <TabelaRolavel>
       <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 680 }}>
         <thead>
           <tr>
+            {comCaixa && <th style={{ width: 28, padding: "0 8px 10px" }} />}
             {["Pedido", "Cliente", "Emissão", "Prazo", "Vencimento", "Valor", "Pagou?"].map((h) => (
               <th key={h} style={{ textAlign: "left", fontSize: 12, color: COLORS.cinza, padding: "0 8px 10px", fontWeight: 600, whiteSpace: "nowrap" }}>{h}</th>
             ))}
@@ -9083,7 +9641,12 @@ const Cobranca = ({ dados, setDados }) => {
             const atraso = diasDeAtraso(v.vencimento);
             return (
               <tr key={v.id} style={{ borderTop: `1px solid ${COLORS.cinzaClaro}` }}>
-                <td style={{ padding: "11px 8px", fontSize: 13, color: COLORS.cinza }}>#{v.numero ?? "—"}</td>
+                {comCaixa && (
+                  <td style={{ padding: "11px 8px" }}>
+                    {semResposta(v) && <input type="checkbox" checked={marcadas.has(v.id)} onChange={() => alternar(v.id)} />}
+                  </td>
+                )}
+                <td style={{ padding: "11px 8px", fontSize: 13, color: COLORS.cinza }}><NumeroPedido venda={v} dados={dados} setDados={setDados} /></td>
                 <td style={{ padding: "11px 8px", fontSize: 14, color: COLORS.cinzaEscuro }}>{nomeDoCliente(dados, v.lojaId)}</td>
                 <td style={{ padding: "11px 8px", fontSize: 13, color: COLORS.cinza, whiteSpace: "nowrap" }}>{formatarData(v.data)}</td>
                 <td style={{ padding: "11px 8px", fontSize: 13, color: COLORS.cinza, whiteSpace: "nowrap" }}>{rotuloPrazo(v.prazoDias)}</td>
@@ -9104,7 +9667,9 @@ const Cobranca = ({ dados, setDados }) => {
         </tbody>
       </table>
     </TabelaRolavel>
-  );
+    </>
+    );
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
@@ -9116,6 +9681,7 @@ const Cobranca = ({ dados, setDados }) => {
           <Input label="Vencimento em" type="date" value={dia} max={hoje}
             onChange={(e) => setDia(e.target.value || ontem)} />
           {dia !== ontem && <Btn variant="ghost" onClick={() => setDia(ontem)}>Ontem</Btn>}
+          <ExportarSecao secao="cobranca" dados={dados} arquivo="cobranca-cvc" titulo="Cobrança — vencimentos" />
         </div>
       </div>
 
@@ -9172,6 +9738,183 @@ const Cobranca = ({ dados, setDados }) => {
   );
 };
 
+// ─── Fechamento CDs ──────────────────────────────────────────────────────────
+//
+// As redes sem boleto (ficha da rede: «Fechamento semanal (CD)») pagam «à
+// vista», mas o acerto é toda segunda. A tela traz os pedidos da semana
+// anterior dessas redes — e todo pedido em caixas IFCO — carrada a carrada:
+// o que foi vendido, o custo das caixas IFCO e o que se esperava receber;
+// quem confere lança o que a rede pagou de verdade, e o pedido fica pago. A
+// diferença é o desconto que ela tirou. A conta fica em lib/fechamentoCds.js;
+// o valor recebido, em `recebidoFechamento` da venda.
+
+const sinal = (n) => (n > 0 ? `+ ${brl(n)}` : n < 0 ? `− ${brl(-n)}` : brl(0));
+const corDaDiferenca = (n) => (n === null ? COLORS.cinza : n < -0.005 ? COLORS.vermelho : n > 0.005 ? COLORS.azul : COLORS.verde);
+
+/** Uma linha do fechamento: o valor recebido se digita aqui e se grava no pedido. */
+const LinhaFechamentoCds = ({ dados, pedido: p, aoConferir, aoDesfazer }) => {
+  const [valor, setValor] = useState(p.recebido !== null ? String(p.recebido) : "");
+  const digitado = String(valor).trim() === "" ? null : Number(String(valor).replace(",", "."));
+  const valido = digitado !== null && Number.isFinite(digitado) && digitado >= 0;
+  const celula = { padding: "10px 8px", fontSize: 13, color: COLORS.cinzaEscuro, whiteSpace: "nowrap" };
+  return (
+    <tr style={{ borderTop: `1px solid ${COLORS.cinzaClaro}` }}>
+      <td style={{ ...celula, color: COLORS.cinza }}><NumeroPedido venda={p.venda} dados={dados} /></td>
+      <td style={{ ...celula, whiteSpace: "normal", fontSize: 14 }}>{nomeDoCliente(dados, p.venda.lojaId)}</td>
+      <td style={{ ...celula, color: COLORS.cinza }}>{formatarData(p.venda.data)}</td>
+      <td style={{ ...celula, color: p.caixas ? COLORS.cinzaEscuro : COLORS.cinza }}>{p.caixas ? `${p.caixas} × ${brl(p.custoCaixa)}` : "—"}</td>
+      <td style={celula}>{brl(p.vendido)}</td>
+      <td style={{ ...celula, color: p.ifco ? COLORS.laranjaEscuro : COLORS.cinza }}>{p.ifco ? `− ${brl(p.ifco)}` : "—"}</td>
+      <td style={{ ...celula, fontWeight: 700 }}>{brl(p.esperado)}</td>
+      <td style={{ ...celula, minWidth: 190 }}>
+        {p.recebido !== null ? (
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <strong>{brl(p.recebido)}</strong>
+            <button onClick={() => aoDesfazer(p.venda.id)} style={{ background: "none", border: "none", padding: 0, color: COLORS.cinza, fontSize: 11, textDecoration: "underline", cursor: "pointer" }}>
+              desfazer
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+            <input type="number" inputMode="decimal" min="0" step="0.01" value={valor} placeholder="R$ recebido"
+              onChange={(e) => setValor(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && valido) aoConferir(p.venda.id, digitado); }}
+              style={{ width: 110, border: `1.5px solid ${COLORS.cinzaClaro}`, borderRadius: 6, padding: "6px 8px", fontSize: 13, color: COLORS.cinzaEscuro, background: COLORS.branco }} />
+            <button disabled={!valido} onClick={() => aoConferir(p.venda.id, digitado)}
+              style={{ background: COLORS.verdePale, border: "none", borderRadius: 6, padding: "6px 10px", cursor: valido ? "pointer" : "not-allowed", opacity: valido ? 1 : 0.5, color: COLORS.verde, fontSize: 12.5, fontWeight: 600 }}>
+              ✓
+            </button>
+            <button title="Recebeu exatamente o esperado" onClick={() => aoConferir(p.venda.id, p.esperado)}
+              style={{ background: "none", border: "none", padding: 0, color: COLORS.verde, fontSize: 11.5, textDecoration: "underline", cursor: "pointer", whiteSpace: "nowrap" }}>
+              = esperado
+            </button>
+          </div>
+        )}
+      </td>
+      <td style={{ ...celula, fontWeight: 700, color: corDaDiferenca(p.diferenca) }}>{p.diferenca === null ? "—" : sinal(p.diferenca)}</td>
+    </tr>
+  );
+};
+
+const FechamentoCds = ({ dados, setDados }) => {
+  const hoje = hojeISO();
+  const [segunda, setSegunda] = useState(() => semanaParaFechar(hoje));
+  const f = fechamentoDaSemana(dados, segunda);
+  const ehSegunda = new Date(`${hoje}T12:00:00`).getDay() === 1;
+  const semanaPassada = semanaParaFechar(hoje);
+
+  // Lançar o recebido é o acerto da semana: o pedido fica pago.
+  const conferir = (id, recebido) =>
+    setDados((d) => ({ ...d, vendas: d.vendas.map((v) => (v.id === id ? { ...v, recebidoFechamento: recebido, fechamentoConferidoEm: hoje, status: "pago" } : v)) }));
+  const desfazer = (id) =>
+    setDados((d) => ({ ...d, vendas: d.vendas.map((v) => (v.id === id ? { ...v, recebidoFechamento: null, fechamentoConferidoEm: null, status: "pendente" } : v)) }));
+
+  // Outras semanas fechadas com pedido sem conferir — o que ficou para trás.
+  const atrasadas = new Map();
+  for (const v of fechamentoSemConferir(dados, hoje)) {
+    const s = segundaDaSemana(v.data);
+    if (s !== segunda) atrasadas.set(s, (atrasadas.get(s) ?? 0) + 1);
+  }
+
+  const nomeVeiculo = (id) => (dados.veiculos ?? []).find((v) => v.id === id)?.nome ?? "Veículo";
+  const tituloCarrada = (c) => c.veiculoId
+    ? `${formatarData(c.data)} · ${nomeVeiculo(c.veiculoId)}${c.viagem > 1 ? ` · ${c.viagem}ª viagem` : ""}`
+    : `${formatarData(c.data)} · pedido #${c.pedidos[0].venda.numero ?? "—"} (sem romaneio)`;
+
+  const t = f.totais;
+  const cabecalho = ["Pedido", "Cliente", "Data", "Caixas IFCO", "Vendido", "IFCO", "Esperado", "Recebido real", "Diferença"];
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 12 }}>
+        <p style={{ margin: 0, fontSize: 14, color: COLORS.cinza, maxWidth: 600, lineHeight: 1.5 }}>
+          {ehSegunda && segunda === semanaPassada && <strong style={{ color: COLORS.laranjaEscuro }}>Hoje é segunda — dia do fechamento. </strong>}
+          Pedidos das redes de fechamento semanal (e os em caixas IFCO) de {formatarData(f.segunda)} a {formatarData(f.domingo)},
+          por carrada. Lance quanto a rede pagou de verdade em cada pedido: a diferença para o esperado (vendido − IFCO) é o
+          desconto que ela tirou.
+        </p>
+        <div style={{ display: "flex", alignItems: "flex-end", gap: 8 }}>
+          <Btn variant="secondary" onClick={() => setSegunda(vencimentoDe(segunda, -7))}>‹</Btn>
+          <Input label="Semana de" type="date" value={segunda}
+            onChange={(e) => e.target.value && setSegunda(segundaDaSemana(e.target.value))} />
+          <Btn variant="secondary" onClick={() => setSegunda(vencimentoDe(segunda, 7))}>›</Btn>
+          {segunda !== semanaPassada && <Btn variant="ghost" onClick={() => setSegunda(semanaPassada)}>Semana passada</Btn>}
+          <ExportarSecao secao="fechamentoCds" dados={dados} arquivo="fechamento-cds-cvc" titulo="Fechamento CDs" />
+        </div>
+      </div>
+
+      {atrasadas.size > 0 && (
+        <div style={{ background: "#FFF3E0", color: COLORS.laranjaEscuro, borderRadius: 8, padding: "10px 14px", fontSize: 13, display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+          Outras semanas com pedido sem conferir:
+          {[...atrasadas].sort(([a], [b]) => a.localeCompare(b)).map(([s, n]) => (
+            <button key={s} onClick={() => setSegunda(s)}
+              style={{ background: COLORS.branco, border: `1px solid ${COLORS.laranja}`, borderRadius: 20, padding: "3px 10px", color: COLORS.laranjaEscuro, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>
+              {formatarData(s)} ({n})
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 16 }}>
+        <StatCard icon="vendas" label="Vendido (nota)" value={brl(t.vendido)} sub={`${t.pedidos} pedido(s) · ${f.carradas.length} carrada(s)`} color={COLORS.verde} />
+        <StatCard icon="estoque" label="Custo IFCO" value={brl(t.ifco)} sub={t.caixas ? `${t.caixas} caixa(s)` : "nenhum pedido em IFCO"} color={COLORS.laranjaEscuro} />
+        <StatCard icon="financeiro" label="Esperado receber" value={brl(t.esperado)} sub="vendido − IFCO" color={COLORS.azul} />
+        <StatCard icon="check" label="Recebido real" value={brl(t.recebido)} sub={`${t.conferidos} de ${t.pedidos} conferido(s)`} color={COLORS.verde} />
+        <StatCard icon="alert" label="Diferença (descontos)" value={t.conferidos ? sinal(t.diferenca) : "—"}
+          sub={t.conferidos ? `recebido − esperado dos conferidos (${brl(t.esperadoConferidos)})` : "nenhum conferido ainda"}
+          color={t.diferenca < 0 ? COLORS.vermelho : COLORS.verde} />
+      </div>
+
+      {f.carradas.length === 0 ? (
+        <Card>
+          <div style={{ color: COLORS.cinza, textAlign: "center", padding: 24, lineHeight: 1.5 }}>
+            Nenhum pedido para fechar nesta semana.
+            <div style={{ fontSize: 12.5, marginTop: 6 }}>
+              Entram aqui os pedidos das redes marcadas «Fechamento semanal (CD)» no cadastro (Clientes → editar rede) e
+              todo pedido marcado «Pedido em caixas IFCO» em Vendas.
+            </div>
+          </div>
+        </Card>
+      ) : f.carradas.map((c) => (
+        <Card key={c.chave}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+            <h4 style={{ margin: 0, color: COLORS.cinzaEscuro, fontSize: 15 }}>Carrada {tituloCarrada(c)}</h4>
+            <span style={{ fontSize: 12.5, color: c.completa ? COLORS.verde : COLORS.laranjaEscuro, fontWeight: 600 }}>
+              {c.completa ? "✓ Conferida" : `${c.pedidos.filter((p) => p.recebido !== null).length} de ${c.pedidos.length} conferido(s)`}
+            </span>
+          </div>
+          <TabelaRolavel>
+            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 900 }}>
+              <thead>
+                <tr>
+                  {cabecalho.map((h) => (
+                    <th key={h} style={{ textAlign: "left", fontSize: 12, color: COLORS.cinza, padding: "0 8px 10px", fontWeight: 600, whiteSpace: "nowrap" }}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {c.pedidos.map((p) => (
+                  <LinhaFechamentoCds key={`${p.venda.id}-${p.recebido ?? ""}`} dados={dados} pedido={p} aoConferir={conferir} aoDesfazer={desfazer} />
+                ))}
+                {c.pedidos.length > 1 && (
+                  <tr style={{ borderTop: `2px solid ${COLORS.cinzaClaro}`, fontWeight: 700 }}>
+                    <td colSpan={4} style={{ padding: "10px 8px", fontSize: 13, color: COLORS.cinzaEscuro }}>Total da carrada</td>
+                    <td style={{ padding: "10px 8px", fontSize: 13, whiteSpace: "nowrap" }}>{brl(c.vendido)}</td>
+                    <td style={{ padding: "10px 8px", fontSize: 13, whiteSpace: "nowrap", color: COLORS.laranjaEscuro }}>− {brl(c.ifco)}</td>
+                    <td style={{ padding: "10px 8px", fontSize: 13, whiteSpace: "nowrap" }}>{brl(c.esperado)}</td>
+                    <td style={{ padding: "10px 8px", fontSize: 13, whiteSpace: "nowrap" }}>{c.recebido === null ? "—" : brl(c.recebido)}</td>
+                    <td style={{ padding: "10px 8px", fontSize: 13, whiteSpace: "nowrap", color: corDaDiferenca(c.diferenca) }}>{c.diferenca === null ? "—" : sinal(c.diferenca)}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </TabelaRolavel>
+        </Card>
+      ))}
+    </div>
+  );
+};
+
 // ─── App principal ───────────────────────────────────────────────────────────
 
 /** Abas na ordem da barra lateral; quais aparecem depende do papel. */
@@ -9182,34 +9925,43 @@ const TODAS_ABAS = [
   { id: "notas", label: "Notas Fiscais", icon: "folha" },
   { id: "clientes", label: "Clientes", icon: "clientes" },
   { id: "previsao", label: "Previsão de Pedidos", icon: "alert" },
+  { id: "whatsapp", label: "Agente WhatsApp", icon: "chat" },
   { id: "compras", label: "Compras", icon: "fornecedores" },
   { id: "frutas", label: "Frutas", icon: "leaf" },
   { id: "despesas", label: "Despesas", icon: "financeiro" },
+  { id: "programacao", label: "Programação de pagamentos", icon: "calendario" },
   { id: "combustivel", label: "Combustível", icon: "combustivel" },
+  { id: "inventario", label: "Inventário", icon: "predio" },
   { id: "folha", label: "Folha de Pagamento", icon: "folha" },
   { id: "fornecedores", label: "Fornecedores", icon: "fornecedores" },
   { id: "estoque", label: "Estoque", icon: "estoque" },
   { id: "financeiro", label: "Financeiro", icon: "financeiro" },
+  { id: "relatorios", label: "Relatórios e conciliação", icon: "barras" },
+  { id: "calculadora", label: "Calculadora de margem", icon: "financeiro" },
   { id: "cobranca", label: "Cobrança", icon: "alert" },
+  { id: "fechamentoCds", label: "Fechamento CDs", icon: "check" },
   { id: "promotores", label: "Promotores", icon: "rota" },
   { id: "painelTv", label: "Painel TV", icon: "tv" },
   { id: "metas", label: "Metas", icon: "estrela" },
   { id: "minharota", label: "Minha Rota", icon: "rota" },
   { id: "minhaentrega", label: "Minhas Entregas", icon: "caminhao" },
+  { id: "meuabastecimento", label: "Abastecimento", icon: "combustivel" },
   { id: "arquivo", label: "Arquivo morto", icon: "anexo" },
   { id: "sincronizacao", label: "Sincronização", icon: "sync" },
   { id: "usuarios", label: "Usuários", icon: "usuarios" },
 ];
 
 /** Abas fixas na barra do rodapé do celular, em ordem de preferência. */
-const ABAS_RODAPE = ["dashboard", "vendas", "clientes", "estoque", "minharota", "minhaentrega"];
+const ABAS_RODAPE = ["dashboard", "vendas", "clientes", "estoque", "minharota", "minhaentrega", "meuabastecimento"];
 
 export default function AppCarvalhoCruz() {
   const { usuario, papel } = useAuth();
   // Promotor e motorista (papéis de campo) não carregam os dados do negócio.
   const campo = ehCampo(papel);
   // ?aba=previsao abre direto numa aba — é o link dos avisos do celular (ntfy).
-  const [abaEscolhida, setAba] = useState(() => new URLSearchParams(window.location.search).get("aba") || "dashboard");
+  const [abaDoLink] = useState(() => new URLSearchParams(window.location.search).get("aba") || "dashboard");
+  // A conciliação bancária mora dentro de Relatórios: o link antigo abre lá.
+  const [abaEscolhida, setAba] = useState(() => (abaDoLink === "conciliacao" ? "relatorios" : abaDoLink));
   useEffect(() => {
     const url = new URL(window.location.href);
     if (!url.searchParams.has("aba")) return;
@@ -9221,6 +9973,15 @@ export default function AppCarvalhoCruz() {
   const trilho = modoTela === "trilho";
   const [menuAberto, setMenuAberto] = useState(false);
   const { dados, setDados, pronto, erroCarga, desfazer, refazer, ultimoApagado, sincronizarAgora, recarregarDaNuvem } = useDados({ ativo: !campo });
+  // O abastecimento que o motorista lança pelo app só conta (resultado, km/l,
+  // conta do posto) depois que o escritório confirma — as telas recebem a
+  // lista sem os pendentes e recusados; só Combustível vê tudo, para conferir.
+  const dadosValidos = useMemo(() => {
+    const todos = dados.abastecimentos ?? [];
+    const validos = todos.filter(abastecimentoValido);
+    return validos.length === todos.length ? dados : { ...dados, abastecimentos: validos };
+  }, [dados]);
+  const abastecimentosAConfirmar = useMemo(() => (dados.abastecimentos ?? []).filter(abastecimentoPendente).length, [dados.abastecimentos]);
 
   // Ctrl+Z / Ctrl+Y desfazem e refazem exclusões, como no Excel. Dentro de um
   // campo de texto, Ctrl+Z continua sendo o desfazer do próprio campo.
@@ -9264,6 +10025,8 @@ export default function AppCarvalhoCruz() {
   const [lancarAgora, setLancarAgora] = useState(null);
   const caminhosUsados = useRef(new Set());
   const caixaVista = useRef(null);
+  // Anexados agora mesmo em Despesas: já estão na tela, não precisam abrir sozinhos.
+  const caixaDaqui = useRef(new Set());
   const veDespesas = contaVeAba(usuario, "despesas");
   useEffect(() => {
     caminhosUsados.current = caminhosDeComprovante(dados);
@@ -9286,7 +10049,7 @@ export default function AppCarvalhoCruz() {
         const primeira = caixaVista.current === null;
         const vistos = caixaVista.current ?? new Set();
         const recente = (c) => c.criadoEm && Date.now() - new Date(c.criadoEm).getTime() < 15 * 60 * 1000;
-        const novo = lista.find((c) => !caminhosUsados.current.has(c.caminho) && !vistos.has(c.caminho) && (!primeira || recente(c)));
+        const novo = lista.find((c) => !caminhosUsados.current.has(c.caminho) && !vistos.has(c.caminho) && !caixaDaqui.current.has(c.caminho) && (!primeira || recente(c)));
         caixaVista.current = new Set(lista.map((c) => c.caminho));
         if (novo) {
           setLancarAgora(novo.caminho);
@@ -9344,6 +10107,7 @@ export default function AppCarvalhoCruz() {
     + saldoDosInsumos(dados).filter((s) => s.abaixoDoMinimo).length;
   const emRota = dados.vendas.filter((v) => v.statusEntrega === "em_rota").length;
   const aConferir = cobrancasSemConferir(dados).length;
+  const cdsAConferir = fechamentoSemConferir(dados, hojeISO()).length;
   const pedidosDoLink = dados.vendas.filter((v) => v.aguardandoConferencia).length;
   // Clientes que passaram do dia de sempre sem pedir (os "esperados hoje"
   // ficam só na tela: ainda dá tempo de o pedido entrar).
@@ -9362,8 +10126,15 @@ export default function AppCarvalhoCruz() {
   const contagemDa = (id) =>
     id === "estoque" ? { n: negativas, cor: COLORS.vermelho }
       : id === "cobranca" ? { n: aConferir, cor: COLORS.vermelho }
+      : id === "fechamentoCds" ? { n: cdsAConferir, cor: COLORS.laranjaEscuro }
         // Comprovantes do Atalho do iPhone esperando virar despesa.
         : id === "despesas" ? { n: caixaPendente.length, cor: COLORS.laranjaEscuro }
+        // Contas vencidas ou que vencem hoje, ainda sem pagar.
+        : id === "programacao" ? { n: boletosUrgentes(dados.boletos, hojeISO()).length, cor: COLORS.vermelho }
+        // Bens com a manutenção vencida (ou vencendo hoje).
+        : id === "inventario" ? { n: manutencoesVencidas(dados.bens, hojeISO()).length, cor: COLORS.vermelho }
+        // Abastecimentos lançados pelo motorista esperando confirmação.
+        : id === "combustivel" ? { n: abastecimentosAConfirmar, cor: COLORS.laranjaEscuro }
         // Só os pedidos novos (feitos pelo link, esperando conferência): o
         // total de vendas a receber já está em Cobrança e Financeiro.
         : id === "vendas" ? { n: pedidosDoLink, cor: COLORS.vermelho }
@@ -9499,7 +10270,8 @@ export default function AppCarvalhoCruz() {
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: ehCelular ? 6 : 10, flexShrink: 0 }}>
             <InstalarApp />
-            <SyncBadge onClick={() => irPara("sincronizacao")} />
+            {contaVeAba(usuario, "whatsapp") && <BotaoAgenteWhatsapp compacto={ehCelular} aoAbrir={() => irPara("whatsapp")} />}
+            <SyncBadge onClick={() => irPara("sincronizacao")} promotor={papel === "promotor"} />
             <BotaoAtualizar onAtualizar={sincronizarAgora} />
             {/* No celular o espaço é do que se usa: a marca já está na gaveta. */}
             {!ehCelular && <Logo altura={32} />}
@@ -9516,27 +10288,34 @@ export default function AppCarvalhoCruz() {
             // Espaço para a barra de abas do rodapé não cobrir o fim da página.
             paddingBottom: mostrarRodape ? "calc(84px + env(safe-area-inset-bottom))" : "clamp(14px, 3vw, 28px)",
           }}>
-            {aba === "dashboard" && <Dashboard dados={dados} papel={papel} aoVerPrevisao={contaVeAba(usuario, "previsao") ? () => irPara("previsao") : null} />}
-            {aba === "vendas" && <Vendas dados={dados} setDados={setDados} podeRemover={podeApagar} />}
-            {aba === "romaneio" && <Romaneio dados={dados} setDados={setDados} />}
-            {aba === "notas" && <NotasFiscais dados={dados} setDados={setDados} frutas={frutasComEstoque(dados)} podeApagar={podeApagar} />}
-            {aba === "clientes" && <Clientes dados={dados} setDados={setDados} podeRemover={podeApagar} />}
-            {aba === "previsao" && <PrevisaoPedidos dados={dados} setDados={setDados} />}
-            {aba === "compras" && <Compras dados={dados} setDados={setDados} />}
-            {aba === "frutas" && <PlanilhaFrutas dados={dados} setDados={setDados} />}
-            {aba === "despesas" && <Despesas dados={dados} setDados={setDados} caixa={caixa} aoMudarCaixa={() => setVersaoCaixa((v) => v + 1)} lancarAgora={lancarAgora} aoLancar={() => setLancarAgora(null)} />}
+            {aba === "dashboard" && <Dashboard dados={dadosValidos} papel={papel} aoVerPrevisao={contaVeAba(usuario, "previsao") ? () => irPara("previsao") : null} />}
+            {aba === "vendas" && <Vendas dados={dadosValidos} setDados={setDados} podeRemover={podeApagar} />}
+            {aba === "romaneio" && <Romaneio dados={dadosValidos} setDados={setDados} />}
+            {aba === "notas" && <NotasFiscais dados={dadosValidos} setDados={setDados} frutas={frutasComEstoque(dados)} podeApagar={podeApagar} />}
+            {aba === "clientes" && <Clientes dados={dadosValidos} setDados={setDados} podeRemover={podeApagar} />}
+            {aba === "previsao" && <PrevisaoPedidos dados={dadosValidos} setDados={setDados} />}
+            {aba === "whatsapp" && <AgenteWhatsapp dados={dadosValidos} />}
+            {aba === "compras" && <Compras dados={dadosValidos} setDados={setDados} />}
+            {aba === "frutas" && <PlanilhaFrutas dados={dadosValidos} setDados={setDados} />}
+            {aba === "despesas" && <Despesas dados={dadosValidos} setDados={setDados} caixa={caixa} aoMudarCaixa={() => setVersaoCaixa((v) => v + 1)} aoEnviarParaCaixa={(caminhos) => caminhos.forEach((c) => caixaDaqui.current.add(c))} lancarAgora={lancarAgora} aoLancar={() => setLancarAgora(null)} />}
+            {aba === "programacao" && <ProgramacaoPagamentos dados={dadosValidos} setDados={setDados} categorias={CATEGORIAS_DESPESA} podeRemover={podeApagar} />}
             {aba === "combustivel" && <Combustivel dados={dados} setDados={setDados} podeGerir={gestor} />}
-            {aba === "folha" && <FolhaPagamento dados={dados} setDados={setDados} podeGerir={gestor} podeRemover={podeApagar} />}
-            {aba === "fornecedores" && <Fornecedores dados={dados} setDados={setDados} />}
-            {aba === "estoque" && <Estoque dados={dados} setDados={setDados} podeGerir={gestor} />}
-            {aba === "financeiro" && <Financeiro dados={dados} />}
-            {aba === "cobranca" && <Cobranca dados={dados} setDados={setDados} />}
-            {aba === "promotores" && <Promotores dados={dados} />}
-            {aba === "metas" && <Metas dados={dados} setDados={setDados} frutas={frutasDe(dados)} />}
+            {aba === "inventario" && <Inventario dados={dadosValidos} setDados={setDados} podeRemover={podeApagar} />}
+            {aba === "folha" && <FolhaPagamento dados={dadosValidos} setDados={setDados} podeGerir={gestor} podeRemover={podeApagar} />}
+            {aba === "fornecedores" && <Fornecedores dados={dadosValidos} setDados={setDados} />}
+            {aba === "estoque" && <Estoque dados={dadosValidos} setDados={setDados} podeGerir={gestor} />}
+            {aba === "financeiro" && <Financeiro dados={dadosValidos} />}
+            {aba === "relatorios" && <RelatoriosEConciliacao dados={dadosValidos} setDados={setDados} categorias={CATEGORIAS_DESPESA} inicial={abaDoLink === "conciliacao" ? "conciliacao" : "relatorios"} />}
+            {aba === "calculadora" && <AbaCalculadoraMargem dados={dadosValidos} />}
+            {aba === "cobranca" && <Cobranca dados={dadosValidos} setDados={setDados} />}
+            {aba === "fechamentoCds" && <FechamentoCds dados={dadosValidos} setDados={setDados} />}
+            {aba === "promotores" && <Promotores dados={dadosValidos} />}
+            {aba === "metas" && <Metas dados={dadosValidos} setDados={setDados} frutas={frutasDe(dados)} />}
             {aba === "minharota" && <MinhaRota />}
             {aba === "minhaentrega" && <MinhasEntregas />}
-            {aba === "usuarios" && <Usuarios dados={dados} setDados={setDados} />}
-            {aba === "arquivo" && <ArquivoMorto dados={dados} />}
+            {aba === "meuabastecimento" && <MeuAbastecimento />}
+            {aba === "usuarios" && <Usuarios dados={dadosValidos} setDados={setDados} />}
+            {aba === "arquivo" && <ArquivoMorto dados={dadosValidos} />}
             {aba === "sincronizacao" && (
               <Sincronizacao
                 erroCarga={erroCarga}

@@ -21,6 +21,8 @@
 //   { acao: "consultar-chave", chave }      pega uma nota pela chave (XML completo)
 //   { acao: "manifestar", chave, manifestacao, justificativa? }
 //   { acao: "status" }                      o certificado abre? até quando vale?
+//   { acao: "xml-cancelamento", chave }     XML do cancelamento de uma nota
+//                                           que a empresa emitiu (procEventoNFe)
 // GET ?acao=sincronizar é o cron diário da Vercel (vercel.json).
 //
 // A SEFAZ bloqueia por uma hora o CNPJ que consulta a distribuição sem ter
@@ -35,6 +37,7 @@ import tls from "node:tls";
 import { createClient } from "@supabase/supabase-js";
 
 import {
+  ACAO_CONSULTA,
   ACAO_DISTRIBUICAO,
   ACAO_EVENTO,
   MANIFESTACOES,
@@ -43,11 +46,13 @@ import {
   aplicarEvento,
   dataHoraBrasilia,
   juntarNota,
+  lerConsultaSituacao,
   lerDistribuicao,
   lerDocumento,
   lerRetornoEvento,
   limparJustificativa,
   manifestacaoMaisForte,
+  montarConsultaSituacao,
   montarDistribuicao,
   montarManifestacao,
 } from "./_lib/dfe.js";
@@ -362,6 +367,22 @@ async function manifestar(admin, cfg, { chave, manifestacao, justificativa }) {
   return { manifestacao: final, protocolo: ret.nProt, cStat: ret.cStat, motivo: ret.xMotivo, data: ret.dhRegEvento || agora };
 }
 
+/**
+ * O XML do cancelamento de uma nota emitida pela empresa, como a SEFAZ o
+ * guarda (evento assinado + protocolo). A Spedy só informa o protocolo na
+ * consulta; o arquivo, para o contador, vem daqui.
+ */
+async function xmlCancelamento(cfg, chave) {
+  let r;
+  try {
+    r = lerConsultaSituacao(await postarSoap(cfg.urls.consulta, montarConsultaSituacao({ tpAmb: cfg.tpAmb, chave }), ACAO_CONSULTA, cfg.cert));
+  } catch (e) {
+    throw e instanceof ErroHttp ? e : new ErroHttp(502, e.message);
+  }
+  if (!r.cancelamento) throw new ErroHttp(404, `A SEFAZ não tem cancelamento para esta nota (${r.cStat}: ${r.xMotivo}).`);
+  return { xml: r.cancelamento };
+}
+
 // Exportadas só para os testes; a rota é o handler abaixo.
 export { config as configSefaz, consultarChave, manifestar, sincronizar };
 
@@ -388,12 +409,14 @@ export default async function handler(req, res) {
     const cfg = config();
     if (acao === "sincronizar") {
       res.status(200).json(await sincronizar(admin, cfg));
-    } else if (acao === "consultar-chave" || acao === "manifestar") {
+    } else if (["consultar-chave", "manifestar", "xml-cancelamento"].includes(acao)) {
       const chave = String(req.body?.chave ?? "");
       if (!/^\d{44}$/.test(chave)) throw new ErroHttp(400, "Chave de acesso inválida.");
       res.status(200).json(acao === "manifestar"
         ? await manifestar(admin, cfg, { ...req.body, chave })
-        : await consultarChave(admin, cfg, chave));
+        : acao === "xml-cancelamento"
+          ? await xmlCancelamento(cfg, chave)
+          : await consultarChave(admin, cfg, chave));
     } else {
       throw new ErroHttp(400, `Ação desconhecida: ${acao}`);
     }

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import NumeroPedido from "../components/NumeroPedido";
 
 import { Btn, Card, Icon, Input, Modal, Select, StatCard, TabelaRolavel } from "../components/ui";
 import { formatarData, nomeDoMes } from "../lib/datas";
@@ -125,11 +126,12 @@ export const EmitirDevolucaoModal = ({ dados, setDados, vendaInicial, onClose })
     setEmitindo(true);
     let criada = false;
     try {
-      const campos = await emitirNotaDevolucao({
+      const { campos, aviso } = await emitirNotaDevolucao({
         id, venda, loja, produtosPorId, itens, motivo: motivo.trim(),
         aoCriar: (spedyId) => { criada = true; atualizarNota(setDados, id, { spedyId }); },
       });
       atualizarNota(setDados, id, campos);
+      if (aviso) alert(aviso);
       onClose();
     } catch (erro) {
       if (!criada) {
@@ -347,7 +349,7 @@ const Devolucoes = ({ dados, setDados, podeApagar }) => {
                       <td style={{ padding: "12px 14px", fontSize: 13, whiteSpace: "nowrap" }}>{dataDa(n) ? new Date(dataDa(n)).toLocaleDateString("pt-BR") : "—"}</td>
                       <td style={{ padding: "12px 14px", fontSize: 13 }}>{n.lojaId ? nomeDoCliente(dados, n.lojaId) : n.emitenteNome || "—"}</td>
                       <td style={{ padding: "12px 14px", fontSize: 13, whiteSpace: "nowrap" }}>
-                        {venda ? <>#{venda.numero ?? "—"}<div style={{ fontSize: 11, color: COLORS.cinza }}>NF {venda.nfeNumero ?? "—"}</div></> : "—"}
+                        {venda ? <><NumeroPedido venda={venda} dados={dados} setDados={setDados} /><div style={{ fontSize: 11, color: COLORS.cinza }}>NF {venda.nfeNumero ?? "—"}</div></> : "—"}
                       </td>
                       <td style={{ padding: "12px 14px", fontWeight: 700, whiteSpace: "nowrap", color: COLORS.laranjaEscuro }}>{brl(n.valor)}</td>
                       <td style={{ padding: "12px 14px", fontSize: 13 }}>

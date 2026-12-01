@@ -12,6 +12,7 @@ import { COLORS } from "../lib/tema";
  */
 
 const LEMBRETES = {
+  "aviso-vencimentos-dia": "Pagamentos a vencer — dias e hora do sininho (Programação de pagamentos)",
   "aviso-falta-pedidos": "Falta de pedido — todo dia 7h45",
   "lembrete-contagem-frutas": "Contagem de frutas — todo dia 16h30",
   "lembrete-contagem-insumos": "Contagem de insumos — segunda 16h",

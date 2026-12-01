@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import ConferenciaItens from "../components/ConferenciaItens";
+import NumeroPedido from "../components/NumeroPedido";
 
 import { Btn, Card, Icon, Input, Modal, Select, StatCard, TabelaRolavel } from "../components/ui";
+import {
+  conferidaEm, entradaConferida, faltaConverter, grupoDaUnidade, itensParaGravar, montarConferencia, paraNumero,
+  problemasDaConferencia, sugerirCfopEntrada,
+} from "../lib/conferenciaEntrada";
 import { nomeDoMes } from "../lib/datas";
 import { novoId } from "../lib/mappers";
 import { baixarZip, formatarCnpj, lojaPorCnpj, nomeDoCliente, numeroDaChave, soDigitos } from "../lib/notas";
@@ -95,6 +101,10 @@ const DarEntradaModal = ({ nota, dados, setDados, frutas, onClose, onManifestada
   const [xml, setXml] = useState(nota.isComplete ? "carregando" : null);
   const emitenteCnpj = soDigitos(nota.issuer?.federalTaxNumber);
   const loja = lojaPorCnpj(dados, emitenteCnpj);
+  // Fornecedor com o mesmo CNPJ do emitente já vem escolhido.
+  const fornecedorDoEmitente = emitenteCnpj
+    ? dados.fornecedores.find((f) => f.status !== "inativo" && soDigitos(f.cnpjCpf) === emitenteCnpj)
+    : null;
   const { numero, serie } = numeroDaChave(nota.accessKey);
   const atual = statusManifestacao(nota);
   const definitiva = ["confirmed", "unknown", "notPerformed"].includes(atual);
@@ -106,7 +116,7 @@ const DarEntradaModal = ({ nota, dados, setDados, frutas, onClose, onManifestada
   const [form, setForm] = useState({
     tipo: loja ? "devolucao" : "compra",
     vendaId: "",
-    fornecedorId: "",
+    fornecedorId: fornecedorDoEmitente?.id ?? "",
     // As compras já são lançadas à mão em Compras: por padrão a nota só é
     // registrada/manifestada, sem entrar de novo no estoque e no custo.
     lancarCompra: false,
@@ -119,6 +129,19 @@ const DarEntradaModal = ({ nota, dados, setDados, frutas, onClose, onManifestada
   });
   const set = (campo, valor) => setForm((f) => ({ ...f, [campo]: valor }));
   const [salvando, setSalvando] = useState(false);
+  // Itens do XML com o produto, o CFOP e o CST de entrada (lib/conferenciaEntrada.js).
+  const [conferencia, setConferencia] = useState([]);
+  const [confirmarItens, setConfirmarItens] = useState(false);
+  const notasEntradaRef = useRef(dados.notas_entrada ?? SEM_NOTAS);
+  const produtosRef = useRef(dados.produtos);
+
+  /** Ao trocar o tipo, o CFOP sugerido muda junto (menos onde foi digitado à mão). */
+  const tipoRef = useRef(form.tipo);
+  const mudarTipo = (tipo) => {
+    tipoRef.current = tipo;
+    setForm((f) => ({ ...f, tipo, lancarCompra: false }));
+    setConferencia((l) => l.map((i) => (i.cfopManual ? i : { ...i, cfopEntrada: sugerirCfopEntrada(i.cfop, tipo) })));
+  };
 
   // A sincronização troca `dados` a cada minuto: o XML é lido uma vez só,
   // com as vendas de quando a janela abriu.
@@ -134,7 +157,14 @@ const DarEntradaModal = ({ nota, dados, setDados, frutas, onClose, onManifestada
         setXml(lido);
         const ref = lido.referenciadas.map(soDigitos);
         const venda = vendasRef.current.find((v) => v.nfeChave && ref.includes(soDigitos(v.nfeChave)));
-        const kg = lido.itens.filter((i) => /^k/i.test(i.unidade)).reduce((s, i) => s + i.quantidade, 0);
+        const tipo = lido.finalidade === "devolucao" || venda ? "devolucao" : null;
+        const itens = montarConferencia(lido.itens, {
+          tipo: tipo ?? tipoRef.current, produtos: produtosRef.current, emitenteCnpj, notasEntrada: notasEntradaRef.current,
+        });
+        setConferencia(itens);
+        // Quilos da nota já com a conversão (10 caixas de 20 kg = 200 kg).
+        const kg = itens.filter((i) => grupoDaUnidade(i.unidadeEntrada) === "KG").reduce((s, i) => s + paraNumero(i.quantidadeEntrada), 0);
+        if (tipo) tipoRef.current = tipo;
         setForm((f) => ({
           ...f,
           ...(lido.finalidade === "devolucao" || venda ? { tipo: "devolucao", lancarCompra: false } : {}),
@@ -144,11 +174,12 @@ const DarEntradaModal = ({ nota, dados, setDados, frutas, onClose, onManifestada
       })
       .catch((e) => !cancelado && setXml({ erro: e.message }));
     return () => { cancelado = true; };
-  }, [nota.id, nota.isComplete]);
+  }, [nota.id, nota.isComplete, emitenteCnpj]);
 
   const peso = Number(String(form.pesoKg).replace(",", ".")) || 0;
   const valorTotal = Number(String(form.valorTotal).replace(",", ".")) || 0;
   const faltaCompra = form.tipo === "compra" && form.lancarCompra && (!(peso > 0) || !(valorTotal > 0));
+  const conferenciaComErro = confirmarItens && problemasDaConferencia(conferencia, dados.produtos).some((e) => e.length);
 
   const salvar = async () => {
     setSalvando(true);
@@ -187,7 +218,8 @@ const DarEntradaModal = ({ nota, dados, setDados, frutas, onClose, onManifestada
         lojaId: venda?.lojaId ?? (form.tipo === "devolucao" ? loja?.id ?? "" : ""),
         fornecedorId: form.tipo === "compra" ? form.fornecedorId : "",
         compraId: compra?.id ?? "",
-        itens: (Array.isArray(xml?.itens) ? xml.itens : []).map((i) => (form.tipo === "devolucao" && form.avariada ? { ...i, avariada: true } : i)),
+        itens: itensParaGravar(conferencia, { confirmar: confirmarItens, quando: agora })
+          .map((i) => (form.tipo === "devolucao" && form.avariada ? { ...i, avariada: true } : i)),
         observacao: form.observacao.trim(),
         lancadaEm: agora,
         criadoEm: agora,
@@ -220,21 +252,17 @@ const DarEntradaModal = ({ nota, dados, setDados, frutas, onClose, onManifestada
           <div>Emitida em {dataHora(nota.issuedOn)} · série {serie ?? "—"} · <b>{brl(nota.amount)}</b></div>
           {xml === "carregando" && <div style={{ color: COLORS.cinza }}>Lendo o XML…</div>}
           {xml?.natureza && <div>Natureza: {xml.natureza}{xml.finalidade === "devolucao" && <b style={{ color: COLORS.laranjaEscuro }}> · nota de devolução</b>}</div>}
-          {xml?.itens?.length > 0 && (
-            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-              {xml.itens.map((i, k) => (
-                <li key={k}>{i.descricao} — {i.quantidade} {i.unidade} × {brl(i.valorUnitario)} = {brl(i.total)} <span style={{ color: COLORS.cinza }}>(CFOP {i.cfop})</span></li>
-              ))}
-            </ul>
-          )}
           {!nota.isComplete && (
-            <div style={{ color: COLORS.cinza }}>Os itens aparecem depois da manifestação: a SEFAZ só libera o XML completo depois dela.</div>
+            <div style={{ color: COLORS.cinza }}>
+              Os itens aparecem depois da manifestação: a SEFAZ só libera o XML completo depois dela. Dê entrada agora e
+              confira os itens depois, no botão <b>Conferir itens</b> da lista.
+            </div>
           )}
           {xml?.erro && <div style={{ color: COLORS.vermelho }}>{xml.erro}</div>}
         </div>
 
         <Select label="O que é esta nota *" value={form.tipo}
-          onChange={(e) => setForm((f) => ({ ...f, tipo: e.target.value, lancarCompra: false }))}
+          onChange={(e) => mudarTipo(e.target.value)}
           options={Object.entries(TIPOS).map(([value, label]) => ({ value, label }))} />
 
         {form.tipo === "devolucao" && (
@@ -281,6 +309,20 @@ const DarEntradaModal = ({ nota, dados, setDados, frutas, onClose, onManifestada
           </>
         )}
 
+        {conferencia.length > 0 && (
+          <>
+            <ConferenciaItens itens={conferencia} setItens={setConferencia} produtos={dados.produtos} tipo={form.tipo}
+              contexto={{ emitenteCnpj, notasEntrada: dados.notas_entrada ?? SEM_NOTAS }} />
+            <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5, color: COLORS.cinzaEscuro, cursor: "pointer" }}>
+              <input type="checkbox" checked={confirmarItens} onChange={(e) => setConfirmarItens(e.target.checked)} style={{ marginTop: 3 }} />
+              <span>
+                Conferi os itens — produto, quantidade, CFOP e CST estão certos
+                <div style={{ fontSize: 12, color: COLORS.cinza }}>Desmarcado, a nota fica "a conferir" e dá para conferir depois na lista.</div>
+              </span>
+            </label>
+          </>
+        )}
+
         <Select label="Manifestação na SEFAZ" value={form.manifestacao} onChange={(e) => set("manifestacao", e.target.value)}
           options={opcoesManifestacao} />
         <Input label="Observação" value={form.observacao} onChange={(e) => set("observacao", e.target.value)} maxLength={300} />
@@ -294,7 +336,7 @@ const DarEntradaModal = ({ nota, dados, setDados, frutas, onClose, onManifestada
         </div>
 
         <div style={{ display: "flex", justifyContent: "flex-end" }}>
-          <Btn onClick={salvar} disabled={salvando || faltaCompra}>{salvando ? "Registrando…" : "Dar entrada"}</Btn>
+          <Btn onClick={salvar} disabled={salvando || faltaCompra || conferenciaComErro}>{salvando ? "Registrando…" : "Dar entrada"}</Btn>
         </div>
       </div>
     </Modal>
@@ -340,6 +382,170 @@ const RecusarModal = ({ nota, onClose, onManifestada }) => {
   );
 };
 
+// ─── Editar uma nota que já teve entrada ───────────────────────────────────
+
+/**
+ * Tudo o que foi informado ao dar entrada pode ser corrigido depois: o tipo,
+ * a venda devolvida, o fornecedor, a observação e a conferência dos itens
+ * (produto, quantidade convertida, CFOP e CST). Só a manifestação na SEFAZ
+ * não muda — ela é definitiva.
+ */
+const EditarEntradaModal = ({ nota, entrada, dados, setDados, onClose }) => {
+  const [itens, setItens] = useState(null);
+  const [erro, setErro] = useState("");
+  const inicial = useRef({ entrada, produtos: dados.produtos, notasEntrada: dados.notas_entrada ?? SEM_NOTAS });
+  const outras = (dados.notas_entrada ?? SEM_NOTAS).filter((n) => n.id !== entrada.id);
+  const loja = lojaPorCnpj(dados, entrada.emitenteCnpj);
+
+  const [form, setForm] = useState({
+    tipo: entrada.tipo || "outra",
+    vendaId: entrada.vendaId || "",
+    fornecedorId: entrada.fornecedorId || "",
+    avariada: (entrada.itens ?? []).some((i) => i.avariada),
+    observacao: entrada.observacao || "",
+  });
+  const set = (campo, valor) => setForm((f) => ({ ...f, [campo]: valor }));
+
+  /** Ao trocar o tipo, o CFOP sugerido muda junto (menos onde foi digitado à mão). */
+  const mudarTipo = (tipo) => {
+    set("tipo", tipo);
+    setItens((l) => l && l.map((i) => (i.cfopManual ? i : { ...i, cfopEntrada: sugerirCfopEntrada(i.cfop, tipo) })));
+  };
+
+  useEffect(() => {
+    let cancelado = false;
+    const { entrada: e, produtos, notasEntrada } = inicial.current;
+    const montar = (lista) => montarConferencia(lista, {
+      tipo: e.tipo, produtos, emitenteCnpj: e.emitenteCnpj, anteriores: e.itens ?? [],
+      notasEntrada: notasEntrada.filter((n) => n.id !== e.id),
+      // O CFOP já gravado é do usuário: trocar o tipo aqui não passa por cima dele.
+    }).map((i) => ((e.itens ?? []).some((a) => a.cfopEntrada && a.codigo === i.codigo) ? { ...i, cfopManual: true } : i));
+    if (!nota.isComplete) {
+      if (e.itens?.length) setItens(montar(e.itens));
+      else setErro("A SEFAZ ainda não liberou o XML completo desta nota: os itens ficam para depois (toque em Buscar XML na lista). O resto já pode ser alterado.");
+      return undefined;
+    }
+    lerXmlRecebida(nota.id)
+      .then((lido) => {
+        if (cancelado) return;
+        if (lido.itens?.length) setItens(montar(lido.itens));
+        else if (e.itens?.length) setItens(montar(e.itens));
+        else setErro("O XML desta nota não tem itens.");
+      })
+      .catch((x) => !cancelado && setErro(x.message));
+    return () => { cancelado = true; };
+  }, [nota.id, nota.isComplete]);
+
+  const lendo = !itens && !erro;
+  const comErro = !!itens && problemasDaConferencia(itens, dados.produtos).some((e) => e.length);
+  const jaConferida = conferidaEm(entrada);
+  const compra = entrada.compraId ? dados.compras.find((c) => c.id === entrada.compraId) : null;
+
+  const vendasComNf = dados.vendas
+    .filter((v) => v.nfeChave && ["autorizada", "cancelada"].includes(v.nfeStatus) && (!loja || v.lojaId === loja.id || v.id === form.vendaId))
+    .sort((a, b) => String(b.data).localeCompare(String(a.data)));
+
+  const salvar = () => {
+    const quando = new Date().toISOString();
+    const devolucao = form.tipo === "devolucao";
+    const venda = devolucao ? dados.vendas.find((v) => v.id === form.vendaId) : null;
+    // Sem os itens na tela (XML ainda não liberado), os gravados ficam como estão.
+    const base = itens ? itensParaGravar(itens, { confirmar: true, quando }) : entrada.itens ?? [];
+    // eslint-disable-next-line no-unused-vars
+    const novosItens = base.map(({ avariada, ...i }) => (devolucao && form.avariada ? { ...i, avariada: true } : i));
+    setDados((d) => ({
+      ...d,
+      notas_entrada: (d.notas_entrada ?? []).map((n) => (n.id === entrada.id ? {
+        ...n,
+        tipo: form.tipo,
+        vendaId: venda?.id ?? "",
+        lojaId: venda?.lojaId ?? (devolucao ? loja?.id ?? "" : ""),
+        fornecedorId: form.tipo === "compra" ? form.fornecedorId : "",
+        observacao: form.observacao.trim(),
+        itens: novosItens,
+      } : n)),
+    }));
+    onClose();
+  };
+
+  const desfazer = () => {
+    const aviso = "Desfazer a entrada desta nota? Ela volta a aparecer como pendente, para dar entrada de novo."
+      + "\n\nA manifestação na SEFAZ continua valendo"
+      + (compra ? " e a compra lançada em Compras continua lá (apague por lá, se for o caso)." : ".");
+    if (!confirm(aviso)) return;
+    setDados((d) => ({ ...d, notas_entrada: (d.notas_entrada ?? []).filter((n) => n.id !== entrada.id) }));
+    onClose();
+  };
+
+  return (
+    <Modal title={`Editar entrada · NF ${entrada.numero ?? "—"}`} onClose={onClose}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div style={{ background: COLORS.cinzaClaro, borderRadius: 10, padding: "10px 14px", fontSize: 13, color: COLORS.cinzaEscuro, lineHeight: 1.6 }}>
+          <b>{entrada.emitenteNome || "Emitente"}</b> · {formatarCnpj(entrada.emitenteCnpj)}
+          <div>Emitida em {dataHora(entrada.emitidaEm)} · <b>{brl(entrada.valor)}</b> · entrada em {dataHora(entrada.lancadaEm || entrada.criadoEm)}</div>
+          {jaConferida && <div style={{ color: "#2D6A4F", fontWeight: 600 }}>Itens conferidos em {dataHora(jaConferida)}</div>}
+        </div>
+
+        <Select label="O que é esta nota *" value={form.tipo} onChange={(e) => mudarTipo(e.target.value)}
+          options={Object.entries(TIPOS).map(([value, label]) => ({ value, label }))} />
+
+        {form.tipo === "devolucao" && (
+          <>
+            <Select label="Venda devolvida" value={form.vendaId} onChange={(e) => set("vendaId", e.target.value)}
+              options={[
+                { value: "", label: vendasComNf.length ? "— escolha a venda —" : "Nenhuma venda com NF-e deste cliente" },
+                ...vendasComNf.map((v) => ({
+                  value: v.id,
+                  label: `NF ${v.nfeNumero ?? "?"} · #${v.numero ?? "—"} · ${nomeDoCliente(dados, v.lojaId)} · ${brl(v.total)}`,
+                })),
+              ]} />
+            <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5, color: COLORS.cinzaEscuro, cursor: "pointer" }}>
+              <input type="checkbox" checked={form.avariada} onChange={(e) => set("avariada", e.target.checked)} style={{ marginTop: 3 }} />
+              <span>
+                Mercadoria avariada / sem qualidade — não volta ao estoque
+                <div style={{ fontSize: 12, color: COLORS.cinza }}>Desmarcado, os quilos entram de novo no estoque. O valor sai do faturamento do pedido nos dois casos.</div>
+              </span>
+            </label>
+          </>
+        )}
+
+        {form.tipo === "compra" && (
+          <Select label="Fornecedor" value={form.fornecedorId} onChange={(e) => set("fornecedorId", e.target.value)}
+            options={[{ value: "", label: "— sem fornecedor cadastrado —" },
+              ...dados.fornecedores.filter((f) => f.status !== "inativo" || f.id === form.fornecedorId).map((f) => ({ value: f.id, label: f.nome }))]} />
+        )}
+
+        {compra && (
+          <div style={{ fontSize: 12.5, color: COLORS.cinza, lineHeight: 1.5 }}>
+            Esta nota foi lançada em Compras ({compra.fruta} · {Number(compra.pesoKg).toLocaleString("pt-BR")} kg · {brl(compra.total)}).
+            Peso, valor e fruta da compra se alteram na tela <b>Compras</b>.
+          </div>
+        )}
+
+        {erro ? <div style={{ color: COLORS.laranjaEscuro, fontSize: 13 }}>{erro}</div>
+          : !itens ? <div style={{ color: COLORS.cinza, fontSize: 13.5 }}>Lendo o XML…</div>
+            : <ConferenciaItens itens={itens} setItens={setItens} produtos={dados.produtos} tipo={form.tipo}
+                contexto={{ emitenteCnpj: entrada.emitenteCnpj, notasEntrada: outras }} />}
+
+        <Input label="Observação" value={form.observacao} onChange={(e) => set("observacao", e.target.value)} maxLength={300} />
+
+        <div style={{ fontSize: 12, color: COLORS.cinza, lineHeight: 1.5 }}>
+          Ao salvar, os itens ficam conferidos e é isso que vai no SPED Fiscal, no SPED Contribuições e no Sintegra: o código
+          e o NCM do produto do cadastro, a quantidade na unidade do produto (caixa convertida em quilo), o CFOP de entrada e
+          o CST. Se o arquivo do mês já foi gerado, gere de novo. A manifestação na SEFAZ não muda.
+        </div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <button type="button" onClick={desfazer}
+            style={{ background: "none", border: "none", color: COLORS.vermelho, fontWeight: 600, fontSize: 13, cursor: "pointer", padding: 0 }}>
+            Desfazer entrada
+          </button>
+          <Btn onClick={salvar} disabled={lendo || comErro}>Salvar alterações</Btn>
+        </div>
+      </div>
+    </Modal>
+  );
+};
+
 // ─── Tela ───────────────────────────────────────────────────────────────────
 
 const NotasRecebidas = ({ dados, setDados, frutas }) => {
@@ -355,6 +561,7 @@ const NotasRecebidas = ({ dados, setDados, frutas }) => {
   const [aviso, setAviso] = useState("");
   const [entradaDe, setEntradaDe] = useState(null);
   const [recusarDe, setRecusarDe] = useState(null);
+  const [conferirDe, setConferirDe] = useState(null); // { nota, entradaId }
   const [ocupado, setOcupado] = useState(null);
   const [baixando, setBaixando] = useState(null);
   const [recarga, setRecarga] = useState(0);
@@ -486,10 +693,13 @@ const NotasRecebidas = ({ dados, setDados, frutas }) => {
   const linhas = notas.map((n) => ({ nota: n, entrada: entradaDa(notasEntrada, n), loja: lojaPorCnpj(dados, n.issuer?.federalTaxNumber) }));
   const recusada = (n) => ["unknown", "notPerformed"].includes(statusManifestacao(n));
   const pendente = (l) => !l.entrada && l.nota.status === "authorized" && !recusada(l.nota);
+  /** Falta conferir os itens — ou a nota foi conferida antes de existir a conversão de unidade. */
+  const aConferir = (l) => !!l.entrada && (!entradaConferida(l.entrada) || faltaConverter(l.entrada, dados.produtos));
   const visiveis = linhas.filter((l) =>
     filtro === "todas" ? true
       : filtro === "pendentes" ? pendente(l)
         : filtro === "lancadas" ? !!l.entrada
+          : filtro === "aconferir" ? aConferir(l)
           : filtro === "clientes" ? !!l.loja
             : true);
   const pendentes = linhas.filter(pendente);
@@ -526,6 +736,7 @@ const NotasRecebidas = ({ dados, setDados, frutas }) => {
             <Select label="Mostrar" value={filtro} onChange={(e) => setFiltro(e.target.value)} options={[
               { value: "pendentes", label: "Sem entrada" },
               { value: "lancadas", label: "Com entrada" },
+              { value: "aconferir", label: `Itens a conferir (${linhas.filter(aConferir).length})` },
               { value: "clientes", label: "De clientes (devoluções)" },
               { value: "todas", label: "Todas" },
             ]} />
@@ -654,7 +865,27 @@ const NotasRecebidas = ({ dados, setDados, frutas }) => {
                           <div style={{ fontSize: 13 }}>
                             <Chip rotulo={TIPOS[entrada.tipo] ?? entrada.tipo} bg="#D8F3DC" cor="#2D6A4F" />
                             <div style={{ fontSize: 11, color: COLORS.cinza, marginTop: 4 }}>
-                              {venda ? `pedido #${venda.numero ?? "—"} · NF ${venda.nfeNumero ?? "—"}` : entrada.compraId ? "lançada em Compras" : ""}
+                              {venda ? <>pedido <NumeroPedido venda={venda} dados={dados} setDados={setDados} /> · NF {venda.nfeNumero ?? "—"}</> : entrada.compraId ? "lançada em Compras" : ""}
+                            </div>
+                            <div style={{ marginTop: 6, display: "flex", gap: 6, flexWrap: "wrap" }}>
+                              {faltaConverter(entrada, dados.produtos) ? (
+                                <button onClick={() => setConferirDe({ nota, entradaId: entrada.id })} style={botao("#856404", "#FFF3CD")}
+                                  title="O fornecedor faturou em outra unidade (ex.: caixa) e a quantidade ainda não foi convertida">
+                                  Converter unidade
+                                </button>
+                              ) : entradaConferida(entrada) ? (
+                                <button onClick={() => setConferirDe({ nota, entradaId: entrada.id })} style={botao("#2D6A4F", "#D8F3DC")} title="Rever produto, quantidade, CFOP e CST dos itens">
+                                  ✓ Itens conferidos
+                                </button>
+                              ) : (
+                                <button onClick={() => setConferirDe({ nota, entradaId: entrada.id })} style={botao("#856404", "#FFF3CD")}>
+                                  Conferir itens
+                                </button>
+                              )}
+                              <button onClick={() => setConferirDe({ nota, entradaId: entrada.id })} style={botao(COLORS.cinzaEscuro, COLORS.cinzaClaro)}
+                                title="Alterar tipo, venda, fornecedor, observação e itens desta entrada">
+                                Editar
+                              </button>
                             </div>
                           </div>
                         ) : nota.status === "authorized" && !recusada(nota) ? (
@@ -702,6 +933,10 @@ const NotasRecebidas = ({ dados, setDados, frutas }) => {
       {entradaDe && (
         <DarEntradaModal nota={entradaDe} dados={dados} setDados={setDados} frutas={frutas}
           onClose={() => setEntradaDe(null)} onManifestada={aoManifestar} />
+      )}
+      {conferirDe && notasEntrada.some((e) => e.id === conferirDe.entradaId) && (
+        <EditarEntradaModal nota={conferirDe.nota} entrada={notasEntrada.find((e) => e.id === conferirDe.entradaId)}
+          dados={dados} setDados={setDados} onClose={() => setConferirDe(null)} />
       )}
       {recusarDe && <RecusarModal nota={recusarDe} onClose={() => setRecusarDe(null)} onManifestada={aoManifestar} />}
     </div>

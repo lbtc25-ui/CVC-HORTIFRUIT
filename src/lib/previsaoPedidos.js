@@ -19,7 +19,7 @@
  * desde o último.
  */
 
-import { hojeISO } from "./datas";
+import { hojeISO } from "./datas.js";
 
 const DIA_MS = 86_400_000;
 const paraMs = (iso) => {

@@ -12,11 +12,12 @@
     "lint": "eslint .",
     "icones": "node scripts/gerar-icones.mjs",
     "seed:sql": "node scripts/gerar-seed-sql.mjs",
-    "test": "node --test src/lib/sped/sped.test.mjs src/lib/comprovanteTexto.test.mjs src/lib/arquivoMorto.test.mjs src/lib/notas.test.mjs src/lib/taxas.test.mjs src/lib/planilhaFrutas.test.mjs"
+    "test": "node --test api/_lib/dfe.test.mjs src/lib/sped/sped.test.mjs src/lib/comprovanteTexto.test.mjs src/lib/arquivoMorto.test.mjs src/lib/notas.test.mjs src/lib/taxas.test.mjs src/lib/planilhaFrutas.test.mjs src/lib/fechamentoCds.test.mjs src/lib/margem.test.mjs src/lib/conferenciaEntrada.test.mjs src/lib/promotoresFila.test.mjs api/_lib/lembretesPedido.test.mjs api/_lib/webhookWhatsapp.test.mjs src/lib/insumos.test.mjs src/lib/boleto.test.mjs api/_lib/omni.test.mjs src/lib/relatorios.test.mjs src/lib/conciliacao.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.116.0",
     "@tesseract.js-data/por": "^1.0.0",
+    "@zxing/library": "^0.23.0",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
     "jsqr": "^1.4.0",

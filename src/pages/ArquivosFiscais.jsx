@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
+import RecebimentosEletronicos from "../components/RecebimentosEletronicos";
 import { Btn, Card, Icon, Input } from "../components/ui";
 import { gerarSpedContribuicoes } from "../lib/sped/contribuicoes";
 import { coletarDocumentosDoMes } from "../lib/sped/coletar";
 import { gerarSpedFiscal } from "../lib/sped/fiscal";
 import { baixarArquivo, paraLatin1 } from "../lib/sped/formato";
+import { pendenciaRecebimentos } from "../lib/sped/recebimentosDoMes";
 import { gerarSintegra } from "../lib/sped/sintegra";
 import { COLORS } from "../lib/tema";
 
@@ -12,7 +14,8 @@ import { COLORS } from "../lib/tema";
  * Arquivos fiscais — o que o contador pede todo mês, gerado das NF-e do mês
  * (as emitidas pelo app, as devoluções de entrada e as recebidas da SEFAZ):
  *
- *   SPED Fiscal (EFD ICMS/IPI)            arquivo auxiliar: cadastros e notas;
+ *   SPED Fiscal (EFD ICMS/IPI)            arquivo auxiliar: cadastros, notas e
+ *                                         recebimentos eletrônicos (1601);
  *   SPED Contribuições (EFD PIS/COFINS)   arquivo auxiliar: cadastros e notas;
  *   Sintegra                              registros 10, 11, 50, 54, 75 e 90.
  *
@@ -31,7 +34,7 @@ const mesAnterior = () => {
 const ARQUIVOS = {
   fiscal: {
     titulo: "SPED Fiscal (ICMS/IPI)",
-    texto: "Arquivo auxiliar da EFD ICMS/IPI: participantes, unidades, produtos e as notas do mês (C100, C170 e C190). A apuração do ICMS e o inventário o contador completa ao importar.",
+    texto: "Arquivo auxiliar da EFD ICMS/IPI: participantes, unidades, produtos, as notas do mês (C100, C170 e C190) e os recebimentos por Pix/cartão/boleto (1010 e 1601, informados abaixo). A apuração do ICMS e o inventário o contador completa ao importar.",
     nome: (mes) => `SPED-Fiscal-${mes.replace("-", "")}.txt`,
   },
   contribuicoes: {
@@ -63,22 +66,32 @@ const ArquivosFiscais = ({ dados }) => {
   const [progresso, setProgresso] = useState(null);
   const [erro, setErro] = useState("");
   const [gerado, setGerado] = useState(null); // { tipo, nome, resumo, avisos }
+  const [recebimentos, setRecebimentos] = useState(null); // { mes, linhas, semRecebimento }
 
   const gerar = async (tipo) => {
     setOcupado(tipo);
     setErro("");
     setGerado(null);
     try {
+      if (tipo === "fiscal") {
+        const pendencia = recebimentos?.mes === mes ? pendenciaRecebimentos(recebimentos) : "Aguarde carregar os recebimentos eletrônicos do mês.";
+        if (pendencia) throw new Error(pendencia);
+      }
       const { documentos, empresa, avisos, periodo } = await coletarDocumentosDoMes({ dados, mes, aoProgredir: setProgresso });
       if (!documentos.length) throw new Error("Nenhuma nota neste mês.");
       const base = { empresa, periodo, documentos };
       let linhas;
-      if (tipo === "fiscal") linhas = gerarSpedFiscal(base).linhas;
+      let extras = [];
+      if (tipo === "fiscal") {
+        const r = gerarSpedFiscal({ ...base, recebimentosEletronicos: recebimentos.linhas });
+        linhas = r.linhas;
+        extras = r.avisos;
+      }
       else if (tipo === "contribuicoes") linhas = gerarSpedContribuicoes({ ...base, incluirCompras }).linhas;
       else linhas = gerarSintegra(base).linhas;
       const nome = ARQUIVOS[tipo].nome(mes);
       baixarArquivo(nome, paraLatin1(linhas));
-      setGerado({ tipo, nome, resumo: resumo(documentos), avisos, linhas: linhas.length });
+      setGerado({ tipo, nome, resumo: resumo(documentos), avisos: [...avisos, ...extras], linhas: linhas.length });
     } catch (e) {
       setErro(e.message ?? String(e));
     } finally {
@@ -106,7 +119,8 @@ const ArquivosFiscais = ({ dados }) => {
       </div>
 
       {Object.entries(ARQUIVOS).map(([tipo, a]) => (
-        <Card key={tipo} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+        <Fragment key={tipo}>
+        <Card style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
           <div style={{ flex: "1 1 320px", minWidth: 0 }}>
             <div style={{ fontWeight: 700, color: COLORS.cinzaEscuro, marginBottom: 4 }}>{a.titulo}</div>
             <div style={{ fontSize: 13, color: COLORS.cinza, lineHeight: 1.5 }}>{a.texto}</div>
@@ -117,6 +131,8 @@ const ArquivosFiscais = ({ dados }) => {
               : "Gerar e baixar .txt"}
           </Btn>
         </Card>
+        {tipo === "fiscal" && <RecebimentosEletronicos key={mes} mes={mes} valor={recebimentos} aoMudar={setRecebimentos} />}
+        </Fragment>
       ))}
 
       {erro && (

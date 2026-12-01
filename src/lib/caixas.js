@@ -3,8 +3,13 @@
  * Itens de fruta sem peso cadastrado não entram na conta de caixas — só nos quilos.
  */
 
-/** Caixas de um item de venda (kgTotal ÷ kg da caixa); 0 se a fruta não tem peso cadastrado. */
+/**
+ * Caixas de um item de venda. Saco com «sacos por caixa» (ex.: 8 sacos de 2,5 kg)
+ * conta por sacos; senão kgTotal ÷ kg da caixa. 0 se a fruta não tem peso cadastrado.
+ */
 export const caixasDoItem = (item, produto) => {
+  const sacosPorCaixa = Number(produto?.sacosPorCaixa) || 0;
+  if (produto?.unidadeVenda === "saco" && sacosPorCaixa > 0) return (Number(item?.qty) || 0) / sacosPorCaixa;
   const porCaixa = Number(produto?.kgPorCaixa) || 0;
   return porCaixa > 0 ? (Number(item?.kgTotal) || 0) / porCaixa : 0;
 };

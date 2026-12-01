@@ -184,11 +184,11 @@ const funcionarios = [
 export const dadosIniciais = {
   redes, lojas, fornecedores, produtos, veiculos, funcionarios, insumos_itens: insumosItens,
   vendas: [], compras: [], perdas: [], despesas: [], acertos: [], abastecimentos: [],
-  pagamentos: [], notas_entrada: [], contagens_insumos: [], precos_produtos: [], metas: [], nfe_arquivadas: [], sinalizacoes_clientes: [],
+  pagamentos: [], notas_entrada: [], contagens_insumos: [], precos_produtos: [], metas: [], nfe_arquivadas: [], sinalizacoes_clientes: [], remessas: [], boletos: [], bens: [],
 };
 
 export const dadosVazios = {
   redes: [], lojas: [], fornecedores: [], produtos: [], veiculos: [], funcionarios: [],
   vendas: [], compras: [], perdas: [], despesas: [], acertos: [], abastecimentos: [],
-  pagamentos: [], notas_entrada: [], insumos_itens: [], contagens_insumos: [], precos_produtos: [], metas: [], nfe_arquivadas: [], sinalizacoes_clientes: [],
+  pagamentos: [], notas_entrada: [], insumos_itens: [], contagens_insumos: [], precos_produtos: [], metas: [], nfe_arquivadas: [], sinalizacoes_clientes: [], remessas: [], boletos: [], bens: [],
 };

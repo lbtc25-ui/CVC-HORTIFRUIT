@@ -46,7 +46,7 @@ export async function enviarComprovante(arquivo, despesaId) {
   }
   const pronto = await prepararArquivo(arquivo);
   const extensao = ehPdf(pronto) ? "pdf" : pronto.type === "image/png" ? "png" : "jpg";
-  const caminho = `${despesaId}/${Date.now()}.${extensao}`;
+  const caminho = `${despesaId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extensao}`;
   const { error } = await supabase.storage
     .from(BUCKET)
     .upload(caminho, pronto, { contentType: ehPdf(pronto) ? "application/pdf" : pronto.type || "image/jpeg", upsert: false });
@@ -78,6 +78,16 @@ export async function listarCaixa() {
   return (data ?? [])
     .filter((f) => f.name && !f.name.startsWith("."))
     .map((f) => ({ caminho: `caixa/${f.name}`, nome: f.name, criadoEm: f.created_at, tamanho: f.metadata?.size ?? 0 }));
+}
+
+/**
+ * Põe na caixa de entrada um comprovante anexado no computador — quando vêm
+ * vários PDFs de PIX de uma vez, o primeiro é lançado na hora e o resto espera
+ * aqui, igual ao que chega pelo Atalho do iPhone.
+ */
+export async function enviarParaCaixa(arquivo) {
+  const { caminho } = await enviarComprovante(arquivo, "caixa");
+  return caminho;
 }
 
 /** Baixa um comprovante do bucket como File, para o app poder ler o PDF. */
@@ -179,4 +189,14 @@ export async function lerComprovante(arquivo) {
   } catch {
     return vazio;
   }
+}
+
+// ─── Arquivo do boleto (programação de pagamentos) ──────────────────────────
+
+/**
+ * Guarda o PDF (ou a foto) do boleto na pasta boletos/ do mesmo bucket
+ * (migracao-81). Devolve `{ caminho, nome }` para gravar no pagamento.
+ */
+export function enviarArquivoBoleto(arquivo) {
+  return enviarComprovante(arquivo, "boletos");
 }

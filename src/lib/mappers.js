@@ -25,6 +25,9 @@ export const TABELAS = {
   metas: "metas",
   nfe_arquivadas: "nfe_arquivadas",
   sinalizacoes_clientes: "sinalizacoes_clientes",
+  remessas: "remessas",
+  boletos: "boletos",
+  bens: "bens",
 };
 
 export function novoId() {
@@ -90,6 +93,8 @@ const redeParaDB = (r) => ({
   ...fichaParaDB(r),
   produtos_pedido: produtosPedidoParaDB(r),
   taxas: taxasParaDB(r),
+  // Sem boleto: «à vista», mas acerta toda segunda no CD (migracao-70).
+  fechamento_semanal: Boolean(r.fechamentoSemanal),
   status: r.status ?? "ativo",
   // token_pedido NÃO sobe, como na loja (migracao-26).
   criado_em: r.criadoEm ?? new Date().toISOString(),
@@ -102,6 +107,7 @@ const redeDoDB = (r) => ({
   ...fichaDoDB(r),
   produtosPedido: produtosPedidoDoDB(r),
   taxas: taxasDoDB(r),
+  fechamentoSemanal: r.fechamento_semanal ?? false,
   status: r.status ?? "ativo",
   tokenPedido: r.token_pedido ?? "",
   criadoEm: r.criado_em,
@@ -151,6 +157,7 @@ const fornecedorParaDB = (f) => ({
   telefone: f.telefone ?? null,
   produto: f.produto ?? null,
   cidade: f.cidade ?? null,
+  cnpj_cpf: f.cnpjCpf || null,
   status: f.status ?? "ativo",
   criado_em: f.criadoEm ?? new Date().toISOString(),
 });
@@ -161,6 +168,7 @@ const fornecedorDoDB = (r) => ({
   telefone: r.telefone ?? "",
   produto: r.produto ?? "",
   cidade: r.cidade ?? "",
+  cnpjCpf: r.cnpj_cpf ?? "",
   status: r.status ?? "ativo",
   criadoEm: r.criado_em,
 });
@@ -190,6 +198,8 @@ const produtoParaDB = (p) => {
     kg_por_unidade: p.unidadeVenda === "saco" ? num(p.kgPorUnidade, 1) : 1,
     // Peso de uma caixa da fruta (migracao-64); vazio = não cadastrado.
     kg_por_caixa: Number(p.kgPorCaixa) > 0 ? Number(p.kgPorCaixa) : null,
+    // Sacos que cabem numa caixa deste produto (migracao-68).
+    sacos_por_caixa: p.unidadeVenda === "saco" && Number(p.sacosPorCaixa) > 0 ? Number(p.sacosPorCaixa) : null,
     // Peso médio de uma unidade, para pedido por unidade (migracao-66).
     peso_medio_unidade: Number(p.pesoMedioUnidade) > 0 ? Number(p.pesoMedioUnidade) : null,
     preco: num(p.preco),
@@ -219,6 +229,7 @@ const produtoDoDB = (r) => {
     unidadeVenda: r.unidade_venda ?? "kg",
     kgPorUnidade: num(r.kg_por_unidade, 1),
     kgPorCaixa: Number(r.kg_por_caixa) > 0 ? Number(r.kg_por_caixa) : null,
+    sacosPorCaixa: Number(r.sacos_por_caixa) > 0 ? Number(r.sacos_por_caixa) : null,
     pesoMedioUnidade: Number(r.peso_medio_unidade) > 0 ? Number(r.peso_medio_unidade) : null,
     preco: num(r.preco),
     ncm: r.ncm ?? "",
@@ -329,6 +340,10 @@ const vendaParaDB = (v) => ({
   ...(v.recebedor ? { recebedor: v.recebedor } : {}),
   // Caixas IFCO que foram no pedido (migracao-63) — base da taxa "R$ por caixa".
   caixas_ifco: Math.max(0, Math.round(num(v.caixasIfco))),
+  // Fechamento CDs da segunda (migracao-70): quanto a rede pagou de
+  // verdade pelo pedido. Vazio = ninguém conferiu.
+  recebido_fechamento: numOuNull(v.recebidoFechamento),
+  fechamento_conferido_em: v.fechamentoConferidoEm || null,
   // pedido_por NÃO sobe: só o link grava (migracao-29), e o upsert mantém o que está no banco.
   criado_em: v.criadoEm ?? new Date().toISOString(),
 });
@@ -374,11 +389,16 @@ const vendaDoDB = (r) => {
     // Pedido feito pelo cliente no link (migracao-21), até alguém conferir.
     origem: r.origem ?? "app",
     observacao: r.observacao ?? "",
-    aguardandoConferencia: r.aguardando_conferencia ?? false,
+    // Com NF-e autorizada (ou na nota da semana) o pedido já saiu com esses
+    // preços: não há mais o que conferir, mesmo que a marca tenha ficado.
+    aguardandoConferencia: Boolean(r.aguardando_conferencia)
+      && r.nfe_status !== "autorizada" && r.nfe_status !== "consolidada",
     emitirNf: r.emitir_nf ?? true,
     observacaoNf: r.observacao_nf ?? "",
     recebedor: r.recebedor ?? "",
     caixasIfco: num(r.caixas_ifco),
+    recebidoFechamento: numOuNull(r.recebido_fechamento),
+    fechamentoConferidoEm: r.fechamento_conferido_em ?? null,
     pedidoPor: r.pedido_por ?? "",
     criadoEm: r.criado_em,
   };
@@ -567,6 +587,15 @@ const abastecimentoParaDB = (a) => ({
   ...(a.pagoEm === undefined
     ? comprovanteParaDB(a)
     : { pago_em: a.pagoEm || null, comprovante_path: a.comprovantePath || null, comprovante_nome: a.comprovanteNome || null }),
+  // Cupom do posto e quem lançou pelo app do motorista (migração 71): só
+  // vão quando a linha os tem — o escritório não lança cupom, e o banco sem a
+  // migração não conhece as colunas.
+  ...(a.cupomPath ? { cupom_path: a.cupomPath, cupom_nome: a.cupomNome || null } : {}),
+  // Confirmação do escritório (migração 72): só vai na linha que a tem — o
+  // lançamento do escritório não passa por ela.
+  ...(a.confirmacao
+    ? { confirmacao: a.confirmacao, confirmado_em: a.confirmadoEm || null, confirmado_por: a.confirmadoPor || null, recusa_motivo: a.recusaMotivo || null }
+    : {}),
   criado_em: a.criadoEm ?? new Date().toISOString(),
 });
 
@@ -586,6 +615,13 @@ const abastecimentoDoDB = (r) => {
     ...comprovanteDoDB(r),
     // undefined quando a coluna não existe (banco sem a migração 57).
     pagoEm: r.pago_em === undefined ? undefined : r.pago_em ?? "",
+    cupomPath: r.cupom_path ?? "",
+    cupomNome: r.cupom_nome ?? "",
+    lancadoPeloMotorista: Boolean(r.lancado_por),
+    confirmacao: r.confirmacao ?? "",
+    confirmadoEm: r.confirmado_em ?? "",
+    confirmadoPor: r.confirmado_por ?? "",
+    recusaMotivo: r.recusa_motivo ?? "",
     criadoEm: r.criado_em,
   };
 };
@@ -909,6 +945,138 @@ const sinalizacaoDoDB = (r) => ({
   atualizadoEm: r.atualizado_em,
 });
 
+// ─── remessas de caixas IFCO ────────────────────────────────────────────────
+//
+// NF-e de saída CFOP 5.920/6.920 (remessa de vasilhame) emitida pelo app
+// quando as caixas IFCO vão ao cliente. Só fiscal: não mexe em venda,
+// estoque nem cobrança. `vendaId` é o pedido em que as caixas foram, quando
+// a remessa sai a partir de um pedido.
+
+const remessaParaDB = (r) => ({
+  id: r.id,
+  venda_id: r.vendaId || null,
+  loja_id: r.lojaId || null,
+  caixas: Math.max(0, Math.round(num(r.caixas))),
+  valor_unitario: num(r.valorUnitario),
+  valor: num(r.valor),
+  cfop: r.cfop ?? null,
+  spedy_id: r.spedyId || null,
+  chave: r.chave || null,
+  numero: r.numero ?? null,
+  serie: r.serie ?? null,
+  emitida_em: r.emitidaEm || null,
+  nfe_status: r.nfeStatus || null,
+  nfe_erro: r.nfeErro || null,
+  observacao: r.observacao || null,
+  criado_em: r.criadoEm ?? new Date().toISOString(),
+});
+
+const remessaDoDB = (r) => ({
+  id: r.id,
+  vendaId: r.venda_id ?? "",
+  lojaId: r.loja_id ?? "",
+  caixas: num(r.caixas),
+  valorUnitario: num(r.valor_unitario),
+  valor: num(r.valor),
+  cfop: r.cfop ?? null,
+  spedyId: r.spedy_id ?? "",
+  chave: r.chave ?? "",
+  numero: r.numero ?? null,
+  serie: r.serie ?? null,
+  emitidaEm: r.emitida_em ?? null,
+  nfeStatus: r.nfe_status ?? "",
+  nfeErro: r.nfe_erro ?? "",
+  observacao: r.observacao ?? "",
+  criadoEm: r.criado_em,
+});
+
+// ─── programação de pagamentos ──────────────────────────────────────────────
+//
+// Contas a pagar por vencimento: boleto (com a linha digitável), PIX,
+// transferência… Não entra no DRE: só vira despesa quando é paga e a pessoa
+// manda lançar (aí `despesaId` aponta para a despesa criada).
+
+const boletoParaDB = (b) => ({
+  id: b.id,
+  empresa: b.empresa || null,
+  descricao: b.descricao || null,
+  valor: num(b.valor),
+  vencimento: b.vencimento || null,
+  forma_pagamento: b.formaPagamento || "Boleto",
+  categoria: b.categoria || null,
+  linha_digitavel: b.linhaDigitavel || null,
+  banco: b.banco || null,
+  chave_pix: b.chavePix || null,
+  pago: Boolean(b.pago),
+  data_pagamento: b.pago ? b.dataPagamento || null : null,
+  observacao: b.observacao || null,
+  despesa_id: b.despesaId || null,
+  criado_em: b.criadoEm ?? new Date().toISOString(),
+  // Só vai quando tem arquivo: sem a migracao-81 o resto continua sincronizando.
+  ...(b.arquivoPath ? { arquivo_path: b.arquivoPath, arquivo_nome: b.arquivoNome || null } : {}),
+});
+
+const boletoDoDB = (r) => ({
+  id: r.id,
+  empresa: r.empresa ?? "",
+  descricao: r.descricao ?? "",
+  valor: num(r.valor),
+  vencimento: r.vencimento ?? "",
+  formaPagamento: r.forma_pagamento ?? "Boleto",
+  categoria: r.categoria ?? "",
+  linhaDigitavel: r.linha_digitavel ?? "",
+  banco: r.banco ?? "",
+  chavePix: r.chave_pix ?? "",
+  pago: Boolean(r.pago),
+  dataPagamento: r.data_pagamento ?? "",
+  observacao: r.observacao ?? "",
+  despesaId: r.despesa_id ?? "",
+  arquivoPath: r.arquivo_path ?? "",
+  arquivoNome: r.arquivo_nome ?? "",
+  criadoEm: r.criado_em,
+});
+
+// ─── inventário de bens ─────────────────────────────────────────────────────
+//
+// Tudo que a distribuidora tem (caminhão, câmara fria, balança, caixas…).
+// `valor` é o de CADA unidade; o total do bem é valor × quantidade.
+
+const bemParaDB = (b) => ({
+  id: b.id,
+  nome: b.nome,
+  categoria: b.categoria || null,
+  quantidade: num(b.quantidade, 1) || 1,
+  marca: b.marca || null,
+  modelo: b.modelo || null,
+  ano: b.ano === "" || b.ano == null ? null : Math.trunc(num(b.ano)) || null,
+  identificacao: b.identificacao || null,
+  local: b.local || null,
+  data_aquisicao: b.dataAquisicao || null,
+  valor: num(b.valor),
+  situacao: b.situacao || "em_uso",
+  proxima_manutencao: b.proximaManutencao || null,
+  observacao: b.observacao || null,
+  criado_em: b.criadoEm ?? new Date().toISOString(),
+});
+
+const bemDoDB = (r) => ({
+  id: r.id,
+  nome: r.nome ?? "",
+  categoria: r.categoria ?? "",
+  quantidade: num(r.quantidade, 1),
+  marca: r.marca ?? "",
+  modelo: r.modelo ?? "",
+  ano: r.ano ?? "",
+  identificacao: r.identificacao ?? "",
+  local: r.local ?? "",
+  dataAquisicao: r.data_aquisicao ?? "",
+  valor: num(r.valor),
+  situacao: r.situacao ?? "em_uso",
+  proximaManutencao: r.proxima_manutencao ?? "",
+  observacao: r.observacao ?? "",
+  criadoEm: r.criado_em,
+});
+
 export const MAPEADORES = {
   redes: { paraDB: redeParaDB, doDB: redeDoDB },
   lojas: { paraDB: lojaParaDB, doDB: lojaDoDB },
@@ -930,6 +1098,9 @@ export const MAPEADORES = {
   metas: { paraDB: metaParaDB, doDB: metaDoDB },
   nfe_arquivadas: { paraDB: nfeArquivadaParaDB, doDB: nfeArquivadaDoDB },
   sinalizacoes_clientes: { paraDB: sinalizacaoParaDB, doDB: sinalizacaoDoDB },
+  remessas: { paraDB: remessaParaDB, doDB: remessaDoDB },
+  boletos: { paraDB: boletoParaDB, doDB: boletoDoDB },
+  bens: { paraDB: bemParaDB, doDB: bemDoDB },
 };
 
 export const paraDB = (colecao, item) => MAPEADORES[colecao].paraDB(item);

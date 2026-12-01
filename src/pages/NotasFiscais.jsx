@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import NumeroPedido from "../components/NumeroPedido";
 
 import { Btn, Card, Icon, Select, StatCard, TabelaRolavel } from "../components/ui";
 import { formatarData, nomeDoMes } from "../lib/datas";
@@ -6,23 +7,26 @@ import { MOTIVO_AUTOMATICO, baixarPdfCartaCorrecao, lerConferidas, marcarConferi
 import { exportarXlsx } from "../lib/exportar";
 import { nomeDoCliente, valorDevolvido } from "../lib/notas";
 import { pedidosDaNotaConsolidada, valorConsolidadoDaNota } from "../lib/notaSemanal";
-import { notasEmitidasDoApp } from "../lib/sped/coletar";
+import { notasEmitidasDoApp, xmlDaSpedy } from "../lib/sped/coletar";
 import { novoId } from "../lib/mappers";
 import CartaCorrecaoModal from "../components/CartaCorrecaoModal";
-import { corrigirCodigosDaNota, enviarCartaCorrecaoLivre, precisaConferirCce, danfeUrlSpedy, recuperarCanceladasSpedy, xmlUrlSpedy, obterDadosCancelamentoSpedy, EMISSAO_NFE_DESABILITADA } from "../lib/spedy";
+import { corrigirCodigosDaNota, enviarCartaCorrecaoLivre, precisaConferirCce, danfeUrlSpedy, listarNotasSpedy, recuperarCanceladasSpedy, xmlUrlSpedy, obterDadosCancelamentoSpedy, EMISSAO_NFE_DESABILITADA } from "../lib/spedy";
 import { COLORS, brl } from "../lib/tema";
 import Devolucoes, { EmitirDevolucaoModal } from "./Devolucoes";
 import ArquivosFiscais from "./ArquivosFiscais";
 import NotasRecebidas from "./NotasRecebidas";
+import Remessas from "./Remessas";
+import { obterXmlCancelamento } from "../lib/sefaz";
 
 /**
- * Notas Fiscais — três abas:
+ * Notas Fiscais — as abas:
  *   Emitidas     as NF-e de venda emitidas pelo app (este arquivo);
  *   Recebidas    as NF-e emitidas contra o CNPJ da empresa, trazidas direto
  *                da SEFAZ com o certificado A1, onde se dá entrada nelas
  *                (NotasRecebidas.jsx);
  *   Devoluções   devoluções de cliente, com nota do cliente ou nota de
- *                entrada emitida por nós (Devolucoes.jsx).
+ *                entrada emitida por nós (Devolucoes.jsx);
+ *   Remessas     NF-e de remessa das caixas IFCO, CFOP 5.920 (Remessas.jsx).
  *
  * Emitidas — o registro das NF-e emitidas pelo app.
  *
@@ -73,6 +77,75 @@ const clienteDaNota = (dados, v) => {
 const rotuloArquivada = (v) => v.origem === "spedy"
   ? `${v.numero ? `pedido #${v.numero} · ` : ""}recuperada da Spedy`
   : `pedido #${v.numero ?? "—"} · apagado`;
+
+/**
+ * Notas do app cujo id da Spedy aponta para outra nota (outro número): o
+ * pedido mostra a NF 112, mas o id guardado é o da 113 — aí a 113 parece
+ * "conhecida" e não volta, e o DANFE/XML da linha abre a nota errada. A
+ * nota certa é a da Spedy com a mesma chave (ou o mesmo número e série).
+ * Devolve [{ nota, spedyId, numeroAntigo }] só quando a certa é achada sem dúvida.
+ */
+function idsTrocados(notas, todas) {
+  const porId = new Map(todas.map((n) => [n.id, n]));
+  const digitos = (v) => String(v ?? "").replace(/\D/g, "");
+  const ligacoes = [];
+  for (const nota of notas) {
+    const atual = porId.get(nota.spedyId);
+    if (!atual || atual.number == null || nota.nfeNumero == null || Number(atual.number) === Number(nota.nfeNumero)) continue;
+    const chave = digitos(nota.nfeChave);
+    const certas = todas.filter((n) => (chave && digitos(n.accessKey) === chave)
+      || (Number(n.number) === Number(nota.nfeNumero)
+        && (n.series == null || nota.nfeSerie == null || Number(n.series) === Number(nota.nfeSerie))
+        && (!chave || !n.accessKey)));
+    if (certas.length === 1) ligacoes.push({ nota, spedyId: certas[0].id, numeroAntigo: atual.number });
+  }
+  return ligacoes;
+}
+
+/**
+ * Números de NF-e (`numerosNoApp`: { numero, serie }) que faltam na
+ * sequência do app, por série: [{ num, serie }].
+ */
+function numerosFaltantes(numerosNoApp) {
+  const porSerie = new Map();
+  for (const n of numerosNoApp) {
+    const numero = Number(n.numero);
+    if (!numero) continue;
+    const serie = String(n.serie ?? "");
+    if (!porSerie.has(serie)) porSerie.set(serie, new Set());
+    porSerie.get(serie).add(numero);
+  }
+  const faltam = [];
+  for (const [serie, numeros] of porSerie) {
+    const lista = [...numeros].sort((a, b) => a - b);
+    for (let num = lista[0] + 1; num < lista[lista.length - 1]; num++) {
+      if (!numeros.has(num)) faltam.push({ num, serie });
+    }
+  }
+  return faltam;
+}
+
+/** As notas da Spedy com o número (e a série) que falta. */
+const naSpedyComNumero = (todas, { num, serie }) =>
+  todas.filter((n) => Number(n.number) === num && (n.series == null || serie === "" || String(n.series) === serie));
+
+/**
+ * O que a Spedy diz de cada número que falta — para a nota que a
+ * recuperação não trouxe de volta não sumir calada.
+ */
+function diagnosticoFaltantes({ faltam, puladas, todas, donos }) {
+  const linhas = faltam.map((f) => {
+    const pulada = puladas.find((p) => Number(p.numero) === f.num);
+    const naSpedy = naSpedyComNumero(todas, f);
+    const dono = naSpedy.map((n) => donos.get(n.id)).find(Boolean);
+    const motivo = pulada ? pulada.motivo
+      : dono ? `está na Spedy, mas o id dela está ${dono}`
+      : naSpedy.length ? `está na Spedy (status na listagem: ${naSpedy.map((n) => n.status || "?").join(", ")}), mas não deu para consultar`
+      : "não veio na listagem da Spedy";
+    return `NF ${f.num}${f.serie ? ` (série ${f.serie})` : ""}: ${motivo}`;
+  });
+  return linhas.length ? `Números que continuam faltando aqui (${linhas.length}):\n• ${linhas.slice(0, 30).join("\n• ")}` : "";
+}
 
 // Notas com o id interno do produto no código (cProd) ou saco só como
 // "Saco 10 kg" — ver corrigirCodigosDaNota em lib/spedy.js. Nota de pedido
@@ -170,15 +243,29 @@ const Emitidas = ({ dados, setDados }) => {
   const [recuperando, setRecuperando] = useState(null); // { feito, total }
   const recuperarDaSpedy = async () => {
     if (!confirm("Buscar na Spedy as NF-e canceladas que sumiram daqui (pedidos apagados) e trazê-las de volta para esta relação?\n\nNão cria venda nenhuma — só a nota, para o SPED e o XML.")) return;
-    const conhecidos = new Set([
-      ...dados.vendas.map((v) => v.spedyId),
-      ...(dados.nfe_arquivadas ?? []).map((n) => n.spedyId),
-      ...notasEntrada.map((n) => n.spedyId),
-    ].filter(Boolean));
     setRecuperando({ feito: 0, total: 0 });
     try {
-      const { recuperadas, falhas, total } = await recuperarCanceladasSpedy({
+      const todas = await listarNotasSpedy();
+      const ligacoes = idsTrocados(notas, todas);
+      if (ligacoes.length) {
+        const novoSpedy = new Map(ligacoes.map((l) => [l.nota.id, l.spedyId]));
+        const religar = (lista) => (lista ?? []).map((n) => (novoSpedy.has(n.id) ? { ...n, spedyId: novoSpedy.get(n.id) } : n));
+        setDados((d) => ({ ...d, vendas: religar(d.vendas), nfe_arquivadas: religar(d.nfe_arquivadas) }));
+      }
+      const religadas = new Map(ligacoes.map((l) => [l.nota.id, l.spedyId]));
+      // Só as notas que aparecem aqui ou em Devoluções: o id da Spedy guardado
+      // num pedido sem nota (ou consolidado) não conta — a NF 113 ficava presa assim.
+      const conhecidos = new Set([...notas.map((n) => religadas.get(n.id) ?? n.spedyId), ...notasEntrada.map((n) => n.spedyId), ...(dados.remessas ?? []).map((r) => r.spedyId)]
+        .filter(Boolean));
+      const numerosNoApp = [
+        ...notas.map((n) => ({ numero: n.nfeNumero, serie: n.nfeSerie })),
+        ...notasEntrada.filter((n) => n.origem === "app").map((n) => ({ numero: n.numero, serie: n.serie })),
+      ];
+      const consultarSempre = new Set(numerosFaltantes(numerosNoApp).flatMap((f) => naSpedyComNumero(todas, f)).map((n) => n.id));
+      const { recuperadas, falhas, puladas, total } = await recuperarCanceladasSpedy({
+        todas,
         conhecidos,
+        consultarSempre,
         vendasPorId: new Map(dados.vendas.map((v) => [v.id, v])),
         aoProgredir: (feito, t) => setRecuperando({ feito, total: t }),
       });
@@ -187,17 +274,54 @@ const Emitidas = ({ dados, setDados }) => {
         const novas = recuperadas.map((n) => ({ ...n, id: novoId(), pedidoApagadoEm: agora }));
         setDados((d) => ({ ...d, nfe_arquivadas: [...(d.nfe_arquivadas ?? []), ...novas] }));
       }
+      const faltam = numerosFaltantes([...numerosNoApp, ...recuperadas.map((n) => ({ numero: n.nfeNumero, serie: n.nfeSerie }))]);
+      const faltantesNoFim = new Set(faltam.map((f) => f.num));
       alert([
         `Notas na Spedy: ${total}`,
         recuperadas.length
           ? `Canceladas recuperadas: ${recuperadas.length} (NF ${recuperadas.map((n) => n.nfeNumero ?? "?").join(", ")})`
           : "Nenhuma NF-e cancelada faltando aqui.",
+        ligacoes.length
+          ? `Notas que apontavam para a nota errada na Spedy, corrigidas (${ligacoes.length}):\n• ${ligacoes
+            .map((l) => `NF ${l.nota.nfeNumero} (pedido #${l.nota.numero ?? "—"}) estava ligada à NF ${l.numeroAntigo}`).join("\n• ")}`
+          : "",
         falhas.length ? `Não deu para ler (${falhas.length}):\n• ${falhas.join("\n• ")}` : "",
+        diagnosticoFaltantes({
+          faltam,
+          puladas,
+          todas,
+          donos: new Map([
+            ...notas.filter((n) => n.spedyId && !religadas.has(n.id))
+              .map((n) => [n.spedyId, `na linha da NF ${n.nfeNumero ?? "sem número"} (pedido #${n.numero ?? "—"}${n.pedidoApagado ? ", apagado" : ""}) — confira essa linha`]),
+            ...notasEntrada.filter((n) => n.spedyId).map((n) => [n.spedyId, `na devolução ${n.numero ?? "sem número"} (aba Devoluções)`]),
+            ...(dados.remessas ?? []).filter((r) => r.spedyId).map((r) => [r.spedyId, `na remessa de caixas IFCO ${r.numero ?? "sem número"} (aba Remessas)`]),
+          ]),
+        }),
       ].filter(Boolean).join("\n\n"));
+      // A nota que falta e não está cancelada não aparece no painel da Spedy
+      // (nota da API): a chave, para consultar na SEFAZ, e o DANFE dela.
+      for (const p of puladas.filter((x) => x.spedyId && faltantesNoFim.has(Number(x.numero)))) {
+        if (p.chave) prompt(`Chave de acesso da NF ${p.numero} — copie para consultar na SEFAZ:`, p.chave);
+        if (confirm(`Abrir o DANFE da NF ${p.numero}?`)) window.open(danfeUrlSpedy(p.spedyId), "_blank", "noreferrer");
+      }
     } catch (e) {
       alert(`Não foi possível consultar a Spedy:\n${e.message}`);
     } finally {
       setRecuperando(null);
+    }
+  };
+
+  /** O XML do cancelamento de uma nota, buscado na SEFAZ (a Spedy não entrega). */
+  const baixarXmlCancelamento = async (v) => {
+    try {
+      const blob = new Blob([await obterXmlCancelamento(v.nfeChave)], { type: "application/xml" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${nomeArquivo(v)}-evento-cancelamento.xml`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    } catch (e) {
+      alert(`Não foi possível baixar o XML do cancelamento:\n${e.message}`);
     }
   };
 
@@ -247,8 +371,10 @@ const Emitidas = ({ dados, setDados }) => {
 
   /**
    * Um .zip com o XML de cada nota do filtro — o que o contador pede todo
-   * mês. Baixa um por um pela Spedy (via /api/spedy); se algum falhar, o
-   * zip sai com os que vieram e um aviso lista os que faltaram.
+   * mês — e, das canceladas, também o XML do cancelamento (da SEFAZ). Baixa
+   * um por um pela Spedy (via /api/spedy), esperando e tentando de novo
+   * quando ela limita (HTTP 429); se algum falhar mesmo assim, o zip sai
+   * com os que vieram e um aviso lista os que faltaram.
    */
   const baixarXmls = async () => {
     if (!comArquivo.length) return;
@@ -260,12 +386,16 @@ const Emitidas = ({ dados, setDados }) => {
       const v = comArquivo[i];
       setBaixando({ feito: i, total: comArquivo.length });
       try {
-        const resp = await fetch(xmlUrlSpedy(v.spedyId));
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        zip.file(`${nomeArquivo(v)}.xml`, await resp.text());
+        zip.file(`${nomeArquivo(v)}.xml`, await xmlDaSpedy(v.spedyId));
         if (v.nfeStatus === "cancelada") {
-          const c = await obterDadosCancelamentoSpedy(v.spedyId).catch(() => null);
-          linhasCancelamento.push(`NF ${v.nfeNumero ?? "?"} | chave ${v.nfeChave || "—"} | protocolo ${c?.protocolo || "—"} | data ${c?.data || "—"} | motivo ${c?.justificativa || v.nfeMotivoCancelamento || "—"}`);
+          // O XML do cancelamento vem da SEFAZ; se não der, ao menos o
+          // protocolo que a Spedy informa vai num .txt.
+          try {
+            zip.file(`${nomeArquivo(v)}-evento-cancelamento.xml`, await obterXmlCancelamento(v.nfeChave));
+          } catch (e) {
+            const c = await obterDadosCancelamentoSpedy(v.spedyId).catch(() => null);
+            linhasCancelamento.push(`NF ${v.nfeNumero ?? "?"} | chave ${v.nfeChave || "—"} | protocolo ${c?.protocolo || "—"} | data ${c?.data || "—"} | motivo ${c?.justificativa || v.nfeMotivoCancelamento || "—"} | XML do cancelamento: ${e.message}`);
+          }
         }
       } catch (e) {
         falhas.push(`NF ${v.nfeNumero ?? "?"} (${e.message})`);
@@ -277,8 +407,8 @@ const Emitidas = ({ dados, setDados }) => {
       return;
     }
     if (linhasCancelamento.length) {
-      zip.file("cancelamentos.txt", "Notas canceladas deste ZIP (protocolo de cancelamento informado pela Spedy).\n"
-        + "O XML do evento de cancelamento não é fornecido pela API da Spedy: baixe pelo portal da Spedy ou da SEFAZ.\n\n"
+      zip.file("cancelamentos.txt", "Notas canceladas deste ZIP cujo XML de cancelamento não veio da SEFAZ (protocolo informado pela Spedy).\n"
+        + "Baixe o XML do evento pelo portal da Spedy ou da SEFAZ.\n\n"
         + linhasCancelamento.join("\n") + "\n");
     }
     const blob = await zip.generateAsync({ type: "blob" });
@@ -287,7 +417,9 @@ const Emitidas = ({ dados, setDados }) => {
     a.download = `xml-nfe-${mesAtivo || "todas"}.zip`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-    if (falhas.length) alert(`O .zip saiu sem ${falhas.length} XML(s):\n• ${falhas.join("\n• ")}`);
+    const faltaram = falhas.length + linhasCancelamento.length;
+    if (linhasCancelamento.length) falhas.push(`${linhasCancelamento.length} XML(s) de cancelamento — ver cancelamentos.txt no .zip`);
+    if (faltaram) alert(`O .zip saiu sem ${faltaram} XML(s):\n• ${falhas.join("\n• ")}`);
   };
 
   return (
@@ -360,7 +492,9 @@ const Emitidas = ({ dados, setDados }) => {
                         {v.nfeSerie != null && <span style={{ fontWeight: 400, color: COLORS.cinza, fontSize: 12 }}> · série {v.nfeSerie}</span>}
                         <div style={{ fontWeight: 400, color: COLORS.cinza, fontSize: 11 }}>
                           {v.pedidoApagado ? rotuloArquivada(v)
-                            : pedidosDaNotaConsolidada(dados, v).length > 1 ? `pedidos ${pedidosDaNota(v)}` : `pedido #${v.numero ?? "—"}`}
+                            : pedidosDaNotaConsolidada(dados, v).length > 1
+                              ? <>pedidos {pedidosDaNotaConsolidada(dados, v).map((p, k) => <span key={p.id}>{k > 0 && ", "}<NumeroPedido venda={p} dados={dados} setDados={setDados} /></span>)}</>
+                              : <>pedido <NumeroPedido venda={v} dados={dados} setDados={setDados} /></>}
                         </div>
                       </td>
                       <td style={{ padding: "12px 14px", fontSize: 13, color: COLORS.cinzaEscuro, whiteSpace: "nowrap" }}>{dataDaNota(v)}</td>
@@ -388,6 +522,12 @@ const Emitidas = ({ dados, setDados }) => {
                           <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
                             <a href={danfeUrlSpedy(v.spedyId)} target="_blank" rel="noreferrer" style={{ color: COLORS.verde, fontWeight: 600, fontSize: 13, textDecoration: "none" }}>DANFE</a>
                             <a href={xmlUrlSpedy(v.spedyId)} download={`${nomeArquivo(v)}.xml`} style={{ color: COLORS.verde, fontWeight: 600, fontSize: 13, textDecoration: "none" }}>XML</a>
+                            {v.nfeStatus === "cancelada" && v.nfeChave && (
+                              <button title="XML do evento de cancelamento (com o protocolo da SEFAZ)" onClick={() => baixarXmlCancelamento(v)}
+                                style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: COLORS.verde, fontWeight: 600, fontSize: 13 }}>
+                                XML canc.
+                              </button>
+                            )}
                             {v.nfeCceEm && v.nfeCceTexto && (
                               <button title="PDF da carta de correção, para mandar ao cliente"
                                 onClick={() => baixarPdfCartaCorrecao({ spedyId: v.spedyId, texto: v.nfeCceTexto, enviadaEm: v.nfeCceEm, cliente: clienteDaNota(dados, v) })
@@ -447,6 +587,7 @@ const ABAS = [
   { id: "emitidas", rotulo: "Emitidas" },
   { id: "recebidas", rotulo: "Recebidas" },
   { id: "devolucoes", rotulo: "Devoluções" },
+  { id: "remessas", rotulo: "Remessas" },
   { id: "arquivos", rotulo: "Arquivos fiscais" },
 ];
 
@@ -470,6 +611,7 @@ const NotasFiscais = ({ dados, setDados, frutas, podeApagar }) => {
       {aba === "emitidas" && <Emitidas dados={dados} setDados={setDados} />}
       {aba === "recebidas" && <NotasRecebidas dados={dados} setDados={setDados} frutas={frutas} />}
       {aba === "devolucoes" && <Devolucoes dados={dados} setDados={setDados} podeApagar={podeApagar} />}
+      {aba === "remessas" && <Remessas dados={dados} setDados={setDados} />}
       {aba === "arquivos" && <ArquivosFiscais dados={dados} />}
     </div>
   );

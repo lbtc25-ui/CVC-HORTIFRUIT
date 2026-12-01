@@ -42,7 +42,7 @@ const LIMITE_DESFAZER = 30;
 const ROTULOS = {
   vendas: "venda", clientes: "cliente", compras: "compra", despesas: "despesa",
   abastecimentos: "abastecimento", pagamentos: "pagamento", funcionarios: "pessoa",
-  produtos: "produto", lojas: "loja", redes: "rede", perdas: "perda",
+  produtos: "produto", lojas: "loja", redes: "rede", perdas: "perda", boletos: "pagamento programado", bens: "bem",
 };
 
 /**
@@ -208,7 +208,7 @@ export function useDados({ ativo = true } = {}) {
       if (ops.length && supabaseConfigurado) {
         await enfileirarVarias(ops);
         await atualizarContadores();
-        sincronizar().then((remotos) => remotos && aplicarDaNuvem(remotos));
+        sincronizar({ depoisDeGravar: true }).then((remotos) => remotos && aplicarDaNuvem(remotos));
       }
     })();
   }, [ativo, dados, pronto, aplicarDaNuvem]);

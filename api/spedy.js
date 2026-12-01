@@ -25,8 +25,9 @@
 // PUT: um dos endereços testados para a carta de correção (src/lib/spedy.js).
 // Versão mínima das regras da nota que o app precisa mandar para emitir
 // NF-e (VERSAO_NFE em src/lib/spedy.js). 3 = código do cadastro (PRD…) e
-// saco com fruta e peso na descrição.
-const VERSAO_NFE_MINIMA = 3;
+// saco com fruta e peso na descrição; 4 = IBS/CBS nos itens (Reforma
+// Tributária).
+const VERSAO_NFE_MINIMA = 4;
 
 // Emissão de NF-e desligada no sistema da CVC (EMISSAO_NFE_DESABILITADA em
 // src/lib/spedy.js). A trava fica aqui também para valer em aparelho com a

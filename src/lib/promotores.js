@@ -2,11 +2,13 @@
  * Rotas de promotor — visitas a estabelecimentos para organizar o expositor,
  * com foto de chegada, antes e depois em cada parada.
  *
- * Ao contrário do resto do app (redes, vendas, estoque...), isto não passa
- * pela fila de sincronização offline: cada envio de foto e cada troca de
- * parada precisa chegar na hora para o gestor acompanhar em tempo real, e
- * fotos não cabem bem no IndexedDB. Por isso fala direto com o Supabase — e
- * só funciona com ele configurado (ver `exigirModoOnline`).
+ * Estas funções falam direto com o Supabase (o gestor acompanha em tempo
+ * real) e só funcionam com ele configurado (ver `exigirModoOnline`). A tela
+ * do promotor não as chama direto para gravar: passa por
+ * `promotoresOffline.js`, que guarda no aparelho o que for feito sem
+ * internet (fotos inclusive) e sobe tudo, na ordem, quando a conexão volta.
+ * Por isso as funções de execução aceitam o horário e o caminho da foto já
+ * decididos — o que vale é a hora em que o promotor agiu, não a do envio.
  */
 
 import { modoSupabase } from "./auth";
@@ -28,6 +30,52 @@ function exigirModoOnline() {
     );
   }
   return supabase;
+}
+
+// ─── Rede instável ──────────────────────────────────────────────────────────
+
+// Queda de rede no meio da requisição. Cada navegador escreve de um jeito:
+// "Load failed" (Safari/iPhone), "Failed to fetch" (Chrome),
+// "NetworkError…" (Firefox), "The network connection was lost" (iOS).
+const RE_REDE = /Load failed|Failed to fetch|NetworkError|network connection was lost|Network request failed/i;
+
+export const ehErroDeRede = (erro) => RE_REDE.test(String(erro?.message ?? erro ?? ""));
+
+const MSG_REDE =
+  "Sem conexão com o servidor — o sinal caiu no meio do envio. Verifique a internet e tente de novo.";
+
+/**
+ * Roda `tentativa` (que devolve `{ data, error }` do Supabase) e repete até 3
+ * vezes quando a falha é de rede — no celular, a primeira requisição depois
+ * de voltar do segundo plano ou de trocar de antena costuma cair com
+ * "Load failed". Erros do banco (RLS, constraint...) não são repetidos.
+ */
+async function comRetentativa(tentativa, vezes = 3) {
+  let resultado;
+  for (let i = 0; i <= vezes; i++) {
+    try {
+      resultado = await tentativa();
+    } catch (err) {
+      resultado = { data: null, error: err };
+    }
+    if (!resultado?.error || !ehErroDeRede(resultado.error)) return resultado;
+    if (i < vezes) await new Promise((r) => setTimeout(r, 1000 * 2 ** i));
+  }
+  return { ...resultado, error: Object.assign(new Error(MSG_REDE), { rede: true }) };
+}
+
+/**
+ * Upload com retentativa. O caminho é fixo entre as tentativas: se o arquivo
+ * chegou mas a resposta se perdeu, a próxima tentativa recebe "already
+ * exists" — e isso conta como sucesso.
+ */
+async function subirFoto(client, caminho, arquivo) {
+  const { error } = await comRetentativa(() =>
+    client.storage
+      .from(BUCKET)
+      .upload(caminho, arquivo, { contentType: arquivo.type || "image/jpeg", upsert: false })
+  );
+  if (error && !/already exists|Duplicate/i.test(String(error.message ?? ""))) throw error;
 }
 
 // ─── Tradução DB → tela ─────────────────────────────────────────────────────
@@ -113,13 +161,15 @@ export async function listarRotasNaoConcluidas(hoje) {
 /** Rotas do próprio promotor logado — tela "Minha Rota". */
 export async function minhasRotas(promotorId) {
   const client = exigirModoOnline();
-  const { data, error } = await client
-    .from("rotas_promotor")
-    .select("*, paradas_rota(*)")
-    .eq("promotor_id", promotorId)
-    .neq("status", "cancelada")
-    .order("data", { ascending: false })
-    .order("criado_em", { ascending: false });
+  const { data, error } = await comRetentativa(() =>
+    client
+      .from("rotas_promotor")
+      .select("*, paradas_rota(*)")
+      .eq("promotor_id", promotorId)
+      .neq("status", "cancelada")
+      .order("data", { ascending: false })
+      .order("criado_em", { ascending: false })
+  );
   if (error) throw error;
   return (data ?? []).map(rotaDoDB);
 }
@@ -273,13 +323,15 @@ export async function excluirRota(id) {
 
 // ─── Execução da rota (promotor) ────────────────────────────────────────────
 
-export async function iniciarRota(id) {
+export async function iniciarRota(id, { em } = {}) {
   const client = exigirModoOnline();
-  const { error } = await client
-    .from("rotas_promotor")
-    .update({ status: "em_andamento", iniciada_em: new Date().toISOString() })
-    .eq("id", id)
-    .eq("status", "pendente");
+  const { error } = await comRetentativa(() =>
+    client
+      .from("rotas_promotor")
+      .update({ status: "em_andamento", iniciada_em: em ?? new Date().toISOString() })
+      .eq("id", id)
+      .eq("status", "pendente")
+  );
   if (error) throw error;
 }
 
@@ -290,21 +342,25 @@ export async function iniciarRota(id) {
  * Tanto o próprio promotor (tela "Minha Rota") quanto o gestor podem fazer
  * isso; a política de update de `rotas_promotor` já cobre os dois.
  */
+export const MSG_JA_CONTINUADA = "Esta rota já foi concluída ou já está no dia de hoje.";
+
 export async function continuarRotaHoje(id, hoje) {
   const client = exigirModoOnline();
-  const { data, error } = await client
-    .from("rotas_promotor")
-    .update({ data: hoje })
-    .eq("id", id)
-    .in("status", ["pendente", "em_andamento"])
-    .lt("data", hoje)
-    .select("id");
+  const { data, error } = await comRetentativa(() =>
+    client
+      .from("rotas_promotor")
+      .update({ data: hoje })
+      .eq("id", id)
+      .in("status", ["pendente", "em_andamento"])
+      .lt("data", hoje)
+      .select("id")
+  );
   if (error) throw error;
-  if (!data?.length) throw new Error("Esta rota já foi concluída ou já está no dia de hoje.");
+  if (!data?.length) throw new Error(MSG_JA_CONTINUADA);
 }
 
 /** Localização best-effort — segue sem ela se o navegador negar ou faltar. */
-function localizacaoAtual() {
+export function localizacaoAtual() {
   return new Promise((resolve) => {
     if (!navigator.geolocation) return resolve(null);
     navigator.geolocation.getCurrentPosition(
@@ -315,51 +371,68 @@ function localizacaoAtual() {
   });
 }
 
+/** Onde a foto fica no bucket — a primeira pasta é o id do usuário (RLS). */
+export function caminhoFotoParada(uid, paradaId, tipo, arquivo) {
+  const extensao = arquivo?.type === "image/png" ? "png" : "jpg";
+  return `${uid}/${paradaId}/${tipo}-${Date.now()}.${extensao}`;
+}
+
+export function caminhoFotoAcao(uid, acaoId, arquivo) {
+  const extensao = arquivo?.type === "image/png" ? "png" : "jpg";
+  return `${uid}/acao-${acaoId}/evento-${Date.now()}.${extensao}`;
+}
+
+async function uidDaSessao(client) {
+  const { data: sessao, error: erroSessao } = await comRetentativa(() => client.auth.getUser());
+  if (erroSessao?.rede) throw erroSessao;
+  const uid = sessao?.user?.id;
+  if (!uid) throw new Error("Sessão expirada. Entre novamente.");
+  return uid;
+}
+
 /**
  * Sobe a foto da parada (chegada / antes / depois) e atualiza a linha.
  * A primeira foto ("chegada") também marca a parada como em andamento, grava
  * a hora e, se o navegador liberar, a localização de onde foi tirada.
+ *
+ * `opcoes` vem da fila offline: o caminho (fixo entre tentativas), a hora e a
+ * localização de quando a foto foi tirada. `geo: null` = já se tentou e não
+ * havia localização — não pergunta de novo na hora do envio.
  */
-export async function enviarFotoParada(paradaId, arquivo, tipo) {
+export async function enviarFotoParada(paradaId, arquivo, tipo, opcoes = {}) {
   const client = exigirModoOnline();
   if (!CAMPO_FOTO[tipo]) throw new Error(`Tipo de foto inválido: ${tipo}`);
 
-  const { data: sessao } = await client.auth.getUser();
-  const uid = sessao?.user?.id;
-  if (!uid) throw new Error("Sessão expirada. Entre novamente.");
+  const caminho = opcoes.caminho ?? caminhoFotoParada(await uidDaSessao(client), paradaId, tipo, arquivo);
 
-  const extensao = arquivo.type === "image/png" ? "png" : "jpg";
-  const caminho = `${uid}/${paradaId}/${tipo}-${Date.now()}.${extensao}`;
-
-  const { error: erroUpload } = await client.storage
-    .from(BUCKET)
-    .upload(caminho, arquivo, { contentType: arquivo.type || "image/jpeg", upsert: false });
-  if (erroUpload) throw erroUpload;
+  await subirFoto(client, caminho, arquivo);
 
   const patch = { [CAMPO_FOTO[tipo]]: caminho };
   if (tipo === "chegada") {
     patch.status = "em_andamento";
-    patch.chegada_em = new Date().toISOString();
-    const geo = await localizacaoAtual();
+    patch.chegada_em = opcoes.em ?? new Date().toISOString();
+    const geo = opcoes.geo !== undefined ? opcoes.geo : await localizacaoAtual();
     if (geo) {
       patch.chegada_lat = geo.lat;
       patch.chegada_lng = geo.lng;
     }
   }
 
-  const { error: erroUpdate } = await client.from("paradas_rota").update(patch).eq("id", paradaId);
+  const { error: erroUpdate } = await comRetentativa(() =>
+    client.from("paradas_rota").update(patch).eq("id", paradaId)
+  );
   if (erroUpdate) throw erroUpdate;
 
   return caminho;
 }
 
 /** Fecha a parada — o banco recusa (constraint) se faltar alguma das 3 fotos. */
-export async function concluirParada(paradaId) {
+export async function concluirParada(paradaId, { em } = {}) {
   const client = exigirModoOnline();
-  const { error } = await client
-    .from("paradas_rota")
-    .update({ status: "concluida", concluida_em: new Date().toISOString() })
-    .eq("id", paradaId);
+  const concluidaEm = em ?? new Date().toISOString();
+  const { error } = await comRetentativa(() =>
+    client.from("paradas_rota").update({ status: "concluida", concluida_em: concluidaEm }).eq("id", paradaId)
+  );
   if (error) throw error;
 }
 
@@ -416,13 +489,15 @@ export async function listarAcoes({ data } = {}) {
 /** Ações do próprio promotor — tela "Minha Rota". */
 export async function minhasAcoes(promotorId) {
   const client = exigirModoOnline();
-  const { data, error } = await client
-    .from("acoes_promotor")
-    .select("*")
-    .eq("promotor_id", promotorId)
-    .neq("status", "cancelada")
-    .order("data", { ascending: false })
-    .order("criado_em", { ascending: false });
+  const { data, error } = await comRetentativa(() =>
+    client
+      .from("acoes_promotor")
+      .select("*")
+      .eq("promotor_id", promotorId)
+      .neq("status", "cancelada")
+      .order("data", { ascending: false })
+      .order("criado_em", { ascending: false })
+  );
   if (error) throw erroAcoes(error);
   return (data ?? []).map(acaoDoDB);
 }
@@ -477,29 +552,20 @@ export async function arquivarAcao(id, arquivada = true) {
 }
 
 /** O promotor registra a ação como realizada: foto do evento obrigatória + observação. */
-export async function concluirAcao(id, arquivo, observacao) {
+export async function concluirAcao(id, arquivo, observacao, opcoes = {}) {
   const client = exigirModoOnline();
-  const { data: sessao } = await client.auth.getUser();
-  const uid = sessao?.user?.id;
-  if (!uid) throw new Error("Sessão expirada. Entre novamente.");
   if (!arquivo) throw new Error("Tire a foto do evento para concluir a ação.");
 
-  const extensao = arquivo.type === "image/png" ? "png" : "jpg";
-  const caminho = `${uid}/acao-${id}/evento-${Date.now()}.${extensao}`;
-  const { error: erroUpload } = await client.storage
-    .from(BUCKET)
-    .upload(caminho, arquivo, { contentType: arquivo.type || "image/jpeg", upsert: false });
-  if (erroUpload) throw erroUpload;
+  const caminho = opcoes.caminho ?? caminhoFotoAcao(await uidDaSessao(client), id, arquivo);
+  await subirFoto(client, caminho, arquivo);
 
-  const { error } = await client
-    .from("acoes_promotor")
-    .update({
-      status: "concluida",
-      foto_url: caminho,
-      observacao: observacao?.trim() || null,
-      concluida_em: new Date().toISOString(),
-    })
-    .eq("id", id);
+  const campos = {
+    status: "concluida",
+    foto_url: caminho,
+    observacao: observacao?.trim() || null,
+    concluida_em: opcoes.em ?? new Date().toISOString(),
+  };
+  const { error } = await comRetentativa(() => client.from("acoes_promotor").update(campos).eq("id", id));
   if (error) throw erroAcoes(error);
 }
 

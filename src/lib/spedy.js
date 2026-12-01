@@ -35,7 +35,7 @@
  */
 
 import { pendenciasNfe, separarNumero } from "./cadastro";
-import { hojeISO, vencimentoDe } from "./datas";
+import { formatarData, hojeISO, vencimentoDe } from "./datas";
 import { pedidoCompraDaVenda } from "./pedidoPdf";
 
 const ENDPOINT = "/api/spedy";
@@ -52,7 +52,7 @@ export const AVISO_EMISSAO_DESABILITADA = "A emissão de NF-e pelo sistema da CV
 // lá — aparelho com o app antigo aberto (a atualização do PWA espera a
 // pessoa aceitar o aviso) não emite nota com as regras velhas. Ao mudar o
 // que vai no item da nota, suba aqui E em VERSAO_NFE_MINIMA no api/spedy.js.
-const VERSAO_NFE = 3;
+const VERSAO_NFE = 4;
 
 // Regra observada numa NF-e real da empresa: frete "(9) Sem Frete", sem
 // transportadora nem veículo preenchidos.
@@ -216,6 +216,74 @@ function icmsDestacado(totalItem, aliquota) {
   };
 }
 
+/*
+ * IBS/CBS (Reforma Tributária, LC 214/2025; grupo IBSCBS do item, NT
+ * 2025.002). Enquadramento confirmado com o contador para os hortifrútis:
+ * CST 200 (alíquota reduzida), cClassTrib 200014 — hortícolas, frutas e
+ * ovos do Anexo XV (art. 148), redução de 100%. Em 2026 as alíquotas de
+ * referência são as de teste (CBS 0,9% e IBS estadual 0,1%); com a redução
+ * de 100% a alíquota efetiva e o valor ficam zerados, e nada soma no total.
+ *
+ * Campos conforme o swagger da Spedy (SefazInvoiceItemIbsCbsDto, conferido
+ * em 23/10): cst e classification são números; a redução vai nos objetos
+ * ibsStateRed / ibsCityRed / cbsRed ({ rate: pRedAliq, effectiveRate:
+ * pAliqEfet }) — sem eles a SEFAZ rejeita "Não informado o grupo de
+ * redução de alíquota Estadual". Valores e alíquota efetiva NÃO vão: com
+ * eles zerados a SEFAZ rejeitou "Valor do IBS da UF difere do calculado"
+ * (NF 335) — a Spedy parece tomar o zero por "não informado" e calcular
+ * por conta própria. Vai só alíquota + redução, e a Spedy calcula (como a
+ * documentação dela diz para o ICMS/PIS/COFINS). Por garantia, a emissão confere no XML
+ * autorizado se o grupo IBSCBS saiu (avisa se não) e, se a Spedy ou a SEFAZ
+ * recusar a nota por causa dele, emite de novo sem o grupo e avisa — o
+ * faturamento não para por isso.
+ */
+export const IBS_CBS_CST = 200;
+export const IBS_CBS_CLASSIFICACAO = 200014;
+const ALIQUOTA_CBS = 0.9;
+const ALIQUOTA_IBS_UF = 0.1;
+const ALIQUOTA_IBS_MUNICIPIO = 0;
+const REDUCAO = 100;
+
+/** O grupo IBS/CBS de um item, no formato da Spedy: alíquota e redução; os valores a Spedy calcula. */
+export function ibsCbsDoItem(totalItem) {
+  return {
+    cst: IBS_CBS_CST,
+    classification: IBS_CBS_CLASSIFICACAO,
+    baseTax: totalItem,
+    ibsStateRate: ALIQUOTA_IBS_UF,
+    ibsStateRed: { rate: REDUCAO },
+    ibsCityRate: ALIQUOTA_IBS_MUNICIPIO,
+    ibsCityRed: { rate: REDUCAO },
+    cbsRate: ALIQUOTA_CBS,
+    cbsRed: { rate: REDUCAO },
+  };
+}
+
+/** A mesma nota sem o grupo IBS/CBS nos itens. */
+function semIbsCbs(payload) {
+  return {
+    ...payload,
+    items: payload.items.map((item) => {
+      const taxes = { ...item.taxes };
+      delete taxes.ibsCbs;
+      return { ...item, taxes };
+    }),
+  };
+}
+
+/**
+ * Recusa (da Spedy ou da SEFAZ) que fala do IBS/CBS, não de outro problema da
+ * nota. A SEFAZ nem sempre diz "IBS"/"CBS": "Não informado o grupo de redução
+ * de alíquota Estadual" é do grupo IBS/CBS (gRed).
+ */
+const ASSUNTO_IBS_CBS = new RegExp([
+  "\\bibs", "\\bcbs", "classtrib", "\\bUB\\d", "\\bgRed\\b", "\\bgIBS",
+  "redu[cç][aã]o d[ae] al[ií]quota", "al[ií]quota (estadual|municipal|efetiva)",
+  "tributa[cç][aã]o regular", "diferimento", "cr[eé]dito presumido", "reforma tribut",
+].join("|"), "i");
+const recusaPorIbsCbs = (erro) =>
+  (erro.status === 400 || /rejeitada/i.test(erro.message)) && ASSUNTO_IBS_CBS.test(erro.message);
+
 /**
  * Código do produto que vai na NF-e (cProd). É o `codigo` do cadastro (o SKU
  * PRD000… que as notas do Omie já usavam, e que o ERP dos clientes já
@@ -284,19 +352,7 @@ function itemDaNota({ produto, item, cfop }) {
     unitTax: unidade,
     quantityTax: item.qty,
     unitTaxAmount: item.precoUnitario,
-    taxes: {
-      ...tributos,
-      // IBS/CBS (Reforma Tributária, LC 214/2025) propositalmente NÃO
-      // preenchido: a SEFAZ-SE em produção ainda não exige (confirmado
-      // com o suporte da Spedy e numa NF-e real emitida hoje por outro
-      // emissor sem esses campos) — só o Homologação deles valida (e
-      // rejeita por engano tanto lá quanto em produção quando o campo
-      // vem preenchido errado, então mais seguro nem mandar por
-      // enquanto). Enquadramento já confirmado com o contador pra
-      // quando for preciso: CST 200, cClassTrib 200014 (Anexo XV),
-      // redução de 100% — falta só descobrir o formato exato aceito
-      // pela Spedy (rate/amount não bateram em duas tentativas).
-    },
+    taxes: { ...tributos, ibsCbs: ibsCbsDoItem(totalItem) },
   };
 }
 
@@ -332,7 +388,41 @@ function destinatarioDaLoja(loja) {
  * Lança erro com mensagem clara (não deixa a Spedy rejeitar com um erro
  * genérico) quando falta cadastro: loja sem CNPJ, ou produto sem NCM.
  */
-export function montarNotaSpedy({ venda, loja, produtosPorId }) {
+/**
+ * Quantos dias para trás a data de emissão pode ir. A SEFAZ rejeita (228,
+ * "Data de Emissão muito atrasada") nota com mais de 30 dias; fica um dia de
+ * folga porque a nota retroativa sai ao meio-dia e a autorização é agora.
+ */
+export const DIAS_EMISSAO_RETROATIVA = 29;
+
+/**
+ * Confere a data de emissão escolhida (YYYY-MM-DD). Devolve a mensagem de
+ * erro, ou "" quando dá para emitir com ela. Vazia = hoje.
+ */
+export function problemaDataEmissao(dataEmissao, hoje = hojeISO()) {
+  if (!dataEmissao) return "";
+  // vencimentoDe normaliza (31/09 vira 01/10): só é válida se voltar igual.
+  if (vencimentoDe(dataEmissao) !== dataEmissao) return "Data de emissão inválida.";
+  if (dataEmissao > hoje) return "A data de emissão não pode ser no futuro.";
+  const limite = vencimentoDe(hoje, -DIAS_EMISSAO_RETROATIVA);
+  if (dataEmissao < limite) {
+    return `A SEFAZ só aceita emissão até ${DIAS_EMISSAO_RETROATIVA} dias atrás (a partir de ${formatarData(limite)}).`;
+  }
+  return "";
+}
+
+/**
+ * Instante de emissão pedido à Spedy: agora, ou — numa data passada
+ * escolhida — meio-dia daquele dia no horário de Brasília (longe da virada do dia em
+ * qualquer fuso, para a nota não cair no dia ao lado).
+ */
+export function instanteDeEmissao(dataEmissao, hoje = hojeISO()) {
+  // Em UTC ("Z"), no mesmo formato do exemplo da documentação da Spedy:
+  // 15:00Z = 12:00 em Brasília.
+  return dataEmissao && dataEmissao < hoje ? `${dataEmissao}T15:00:00.000Z` : new Date().toISOString();
+}
+
+export function montarNotaSpedy({ venda, loja, produtosPorId, dataEmissao }) {
   if (!loja) throw new Error("Essa venda não está ligada a nenhuma loja.");
   // O que a SEFAZ confere no destinatário (CNPJ, IE, endereço): melhor
   // dizer aqui o que corrigir do que receber um 400 da Spedy.
@@ -365,16 +455,25 @@ export function montarNotaSpedy({ venda, loja, produtosPorId }) {
   // A nota é datada no momento em que é emitida, não na data da venda: uma
   // venda lançada dias antes saía com emissão no passado (NF 6: emissão
   // 18/09, autorização 24/09), e com mais de 30 dias a SEFAZ recusa.
+  // Uma data passada só entra quando escolhida de propósito (`dataEmissao`,
+  // ex.: nota do mês anterior, com o contador de acordo), e dentro do limite.
   // Emitida depois do vencimento combinado, a duplicata não pode ficar
   // vencida nem no dia da emissão (853 acima): vai para o dia seguinte.
-  const hoje = hojeISO();
+  const problema = problemaDataEmissao(dataEmissao);
+  if (problema) throw new Error(problema);
+  const emissao = dataEmissao || hojeISO();
   const vencimentoCombinado = vencimentoDe(venda.data, venda.prazoDias);
-  const vencimento = vencimentoCombinado > hoje ? vencimentoCombinado : vencimentoDe(hoje, 1);
+  const vencimento = vencimentoCombinado > emissao ? vencimentoCombinado : vencimentoDe(emissao, 1);
   const aPrazo = Number(venda.prazoDias) > 0;
 
   return {
     integrationId: venda.id,
-    effectiveDate: new Date().toISOString(),
+    effectiveDate: instanteDeEmissao(dataEmissao),
+    // effectiveDate é a emissão (dhEmi); a saída (dhSaiEnt) é operationDate
+    // (swagger da Spedy, CreateProductInvoiceDto). Sem ela, a nota retroativa
+    // saía com saída no dia do envio (NF 243–245: emissão 29/09, saída 15/10).
+    // Só vai na retroativa: no dia, a Spedy já usa a hora do envio.
+    ...(dataEmissao && dataEmissao < hojeISO() ? { operationDate: instanteDeEmissao(dataEmissao) } : {}),
     operationNature: "Venda de Mercadoria Adquirida/Recebida de Terceiros",
     isFinalCustomer: false,
     receiver: destinatarioDaLoja(loja),
@@ -456,6 +555,76 @@ async function buscarNotaAutorizada(integrationId, emitente) {
 
 const aguardar = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function criarEAguardar(payload, aoCriar) {
+  const criada = await criarNotaSpedy(payload);
+  await aoCriar?.(criada.id);
+  try {
+    return await aguardarAutorizacao(criada.id);
+  } catch (erro) {
+    erro.spedyId = criada.id;
+    throw erro;
+  }
+}
+
+/**
+ * O grupo IBSCBS como a Spedy montou no XML da nota recusada ("vBC=300.00,
+ * pIBSUF=0.1000, pRedAliq=100.0000, …"), para o aviso dizer o que a SEFAZ
+ * recebeu — "Valor do IBS da UF difere do calculado" não diz qual valor.
+ */
+async function ibsCbsDaRecusada(spedyId) {
+  if (!spedyId) return "";
+  try {
+    const resp = await fetch(xmlUrlSpedy(spedyId));
+    if (!resp.ok) return "";
+    const doc = new DOMParser().parseFromString(await resp.text(), "application/xml");
+    const grupo = doc.getElementsByTagNameNS("*", "IBSCBS")[0];
+    if (!grupo) return "";
+    const folhas = [];
+    const andar = (el) => (el.children.length ? [...el.children].forEach(andar) : folhas.push(el));
+    [...grupo.children].forEach(andar);
+    return folhas.map((el) => `${el.localName}=${el.textContent.trim()}`).join(", ");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Cria a nota e espera a autorização; recusada por causa do IBS/CBS, emite
+ * de novo sem o grupo (mesmo integrationId, como reemitir uma rejeitada).
+ * Devolve { nota, aviso } — o aviso diz quando saiu sem IBS/CBS e por quê.
+ */
+async function emitirComIbsCbs(payload, aoCriar) {
+  try {
+    return { nota: await criarEAguardar(payload, aoCriar), aviso: "" };
+  } catch (erro) {
+    if (!recusaPorIbsCbs(erro)) throw erro;
+    // Lido antes de reemitir: a reemissão reaproveita a nota na Spedy.
+    const enviado = await ibsCbsDaRecusada(erro.spedyId);
+    const nota = await criarEAguardar(semIbsCbs(payload), aoCriar);
+    return {
+      nota,
+      aviso: `A NF-e ${nota.number ?? ""} foi autorizada SEM o IBS/CBS: a nota com o IBS/CBS foi recusada.\n\n` +
+        `${erro.message}\n\n` +
+        `IBS/CBS que a Spedy mandou: ${enviado || "XML da nota recusada não disponível na Spedy"}\n\n` +
+        "Mande esta mensagem (print) para quem cuida do sistema, para ajustar o formato.",
+    };
+  }
+}
+
+/** Aviso quando o XML autorizado não trouxe o grupo IBS/CBS (a Spedy ignorou os campos). */
+// A NF 346 saiu sem o grupo e sem aviso: o XML não veio logo depois da
+// autorização (xmlDaNota tenta de novo) e a falta dele passava calada.
+const avisoSemIbsCbsNoXml = (nota, xml) => {
+  if (!xml) {
+    return `A NF-e ${nota.number ?? ""} foi autorizada, mas não deu para conferir no XML se o IBS/CBS saiu. ` +
+      "Baixe o XML em Notas Fiscais e procure por IBSCBS.";
+  }
+  return xml.temIbsCbs ? "" :
+    `A NF-e ${nota.number ?? ""} foi autorizada, mas o XML saiu sem o IBS/CBS (CST ${IBS_CBS_CST}, ` +
+    `cClassTrib ${IBS_CBS_CLASSIFICACAO}): a Spedy não usou os campos enviados. Confira no painel da Spedy ` +
+    "se \"Habilitar campos da Reforma Tributária\" está ligado (configurações gerais da empresa).";
+};
+
 /**
  * A emissão é assíncrona (a Spedy enfileira e manda pra SEFAZ depois), por
  * isso consulta de novo algumas vezes com um intervalo curto antes de
@@ -487,33 +656,12 @@ export async function aguardarAutorizacao(id, emitente) {
  * autorização da SEFAZ. É essa função que o botão "Emitir NF-e" na tela de
  * Vendas chama (no lugar de emitirNfeParaVenda do src/lib/omie.js).
  */
-/**
- * Quem emite a nota: a CVC (padrão) ou a Carvalho Cruz, conforme a empresa
- * dos produtos. Uma nota sai por um CNPJ só — venda com produtos dos dois
- * emitentes precisa ser dividida em duas.
- */
-export function emitenteDaVenda(venda, produtosPorId) {
-  const emitentes = new Set(
-    (venda.itens ?? [])
-      .filter((i) => i.natureza !== "bonificacao")
-      .map((i) => (produtosPorId[i.produtoId]?.empresa === "carvalho_cruz" ? "carvalho_cruz" : "cvc"))
-  );
-  if (emitentes.size > 1) {
-    throw new Error(
-      "Esta venda mistura produtos faturados pela CVC e pela Carvalho Cruz. " +
-      "Divida em dois pedidos (um por emitente) para emitir as notas."
-    );
-  }
-  return [...emitentes][0] ?? "cvc";
-}
-
-export async function emitirNfeParaVenda({ venda, loja, produtosPorId }) {
-  const emitente = emitenteDaVenda(venda, produtosPorId);
-  const payload = montarNotaSpedy({ venda, loja, produtosPorId });
+export async function emitirNfeParaVenda({ venda, loja, produtosPorId, dataEmissao }) {
+  const payload = montarNotaSpedy({ venda, loja, produtosPorId, dataEmissao });
   let nota;
+  let avisoIbsCbs = "";
   try {
-    const criada = await criarNotaSpedy(payload, emitente);
-    nota = await aguardarAutorizacao(criada.id, emitente);
+    ({ nota, aviso: avisoIbsCbs } = await emitirComIbsCbs(payload));
   } catch (erro) {
     // A nota vai com integrationId = id da venda, então a Spedy não cria
     // uma segunda: se a primeira já foi autorizada (ex.: ficou presa num
@@ -521,7 +669,7 @@ export async function emitirNfeParaVenda({ venda, loja, produtosPorId }) {
     // volta 400 "Nota fiscal está autorizada". A nota existe e vale — só
     // falta o app saber dela.
     if (erro.status !== 400 || !/autorizada/i.test(erro.message)) throw erro;
-    nota = await buscarNotaAutorizada(venda.id, emitente);
+    nota = await buscarNotaAutorizada(venda.id);
     if (!nota) {
       throw new Error(
         "A Spedy diz que a nota desta venda já está autorizada, mas não deu para encontrá-la " +
@@ -532,6 +680,21 @@ export async function emitirNfeParaVenda({ venda, loja, produtosPorId }) {
     }
   }
 
+  // A data que vale é a que saiu no XML autorizado (dhEmi), não a pedida:
+  // a Spedy pode ignorar o effectiveDate e emitir com a data do dia — aí o
+  // app gravava a data pedida e a nota caía no mês errado (Notas Fiscais, SPED).
+  // Sem XML, agora: o effectiveDate da consulta é só o eco do que foi pedido.
+  const xml = await xmlDaNota(nota.id);
+  const emitidaEm = xml?.emitidaEm || new Date().toISOString();
+  const retroativa = dataEmissao && dataEmissao < hojeISO();
+  const diaEmitido = diaEmBrasilia(emitidaEm);
+  const diaSaida = xml?.saidaEm ? diaEmBrasilia(xml.saidaEm) : diaEmitido;
+  const avisos = [
+    retroativa && (diaEmitido !== dataEmissao || diaSaida !== dataEmissao)
+      && `A NF-e ${nota.number ?? ""} foi autorizada, mas saiu com emissão ${formatarData(diaEmitido)} e saída ${formatarData(diaSaida)}, não ${formatarData(dataEmissao)}: a Spedy não aplicou a data pedida.`,
+    avisoIbsCbs || avisoSemIbsCbsNoXml(nota, xml),
+  ].filter(Boolean);
+
   return {
     spedyId: nota.id,
     nfeStatus: "autorizada",
@@ -539,8 +702,37 @@ export async function emitirNfeParaVenda({ venda, loja, produtosPorId }) {
     nfeSerie: nota.series ?? null,
     nfeChave: nota.accessKey ?? null,
     nfeDanfeUrl: danfeUrlSpedy(nota.id),
-    nfeEmitidaEm: new Date().toISOString(),
+    nfeEmitidaEm: emitidaEm,
+    // Motivo em nota autorizada = cancelamento pedido ("Cancelando…" em Vendas).
+    nfeMotivoCancelamento: "",
+    // Só para avisar quem emitiu; não vai para o banco (o mapper ignora).
+    ...(avisos.length ? { aviso: avisos.join("\n\n") } : {}),
   };
+}
+
+/** "2026-09-20T12:00:00-03:00" → "2026-09-20", o dia no horário de Brasília. */
+function diaEmBrasilia(instante) {
+  const d = new Date(instante);
+  if (Number.isNaN(d.getTime())) return String(instante).slice(0, 10);
+  return new Date(d.getTime() - 3 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/** Dados do XML autorizado (dhEmi, dhSaiEnt…), ou null se o XML não vier. */
+async function xmlDaNota(id) {
+  // Logo depois da autorização o XML às vezes ainda não está pronto.
+  for (let tentativa = 1; tentativa <= 4; tentativa++) {
+    try {
+      const resp = await fetch(xmlUrlSpedy(id));
+      if (resp.ok) {
+        const dados = dadosDoXmlNfe(await resp.text());
+        if (dados.chave) return dados;
+      }
+    } catch {
+      // tenta de novo
+    }
+    if (tentativa < 4) await aguardar(2000);
+  }
+  return null;
 }
 
 /** Pede o cancelamento de uma nota autorizada, com a justificativa exigida pela SEFAZ. */
@@ -564,10 +756,23 @@ export async function aguardarCancelamento(id) {
     if (tentativa < tentativas) await aguardar(2000);
   }
 
-  throw new Error(
-    "Cancelamento enviado, mas a SEFAZ ainda não confirmou. Aguarde um minuto e clique em " +
-    "Cancelar de novo: o app confere a situação e só atualiza, sem pedir outra vez."
-  );
+  // emAndamento: a tela marca a nota como "Cancelando…" e oferece conferir depois.
+  throw Object.assign(new Error(
+    "O cancelamento está em andamento na Spedy, esperando a confirmação da SEFAZ (às vezes " +
+    "demora alguns minutos). A nota fica como \"Cancelando…\": clique em Conferir daqui a pouco " +
+    "— o app só confere a situação, sem pedir o cancelamento outra vez."
+  ), { emAndamento: true });
+}
+
+/**
+ * Cancelamento já pedido e ainda na fila da Spedy. Durante o processamento
+ * a nota continua "authorized", e só o processingDetail diz que há um
+ * cancelamento andando ("Cancelamento da nota fiscal está em processamento").
+ */
+function cancelamentoEmAndamento(nota) {
+  if (!nota) return false;
+  if (nota.status !== "canceled" && /cancel/i.test(nota.status ?? "")) return true;
+  return /cancelamento/i.test(nota.processingDetail?.message ?? "") && /processamento/i.test(nota.processingDetail?.message ?? "");
 }
 
 /**
@@ -583,12 +788,14 @@ export async function cancelarNfeDaVenda({ spedyId, motivo }) {
   // só a atualização do status no app.
   const antes = await consultarNotaSpedy(spedyId);
   if (antes?.status === "canceled") return pronto;
+  // Já tem um cancelamento andando (de um clique anterior): só espera
+  // terminar, sem pedir de novo — a Spedy recusaria com "Existe outro
+  // processamento em andamento".
+  if (cancelamentoEmAndamento(antes)) {
+    await aguardarCancelamento(spedyId);
+    return pronto;
+  }
   if (antes?.status && antes.status !== "authorized") {
-    // Já tem um cancelamento andando: só espera terminar.
-    if (/cancel/i.test(antes.status)) {
-      await aguardarCancelamento(spedyId);
-      return pronto;
-    }
     throw new Error(
       `A Spedy informa a nota como "${antes.status}"${detalhe(antes)} — só dá para cancelar nota autorizada.`
     );
@@ -600,7 +807,7 @@ export async function cancelarNfeDaVenda({ spedyId, motivo }) {
     // Recusou: confere de novo — pode ter cancelado entre a consulta e o pedido.
     const depois = await consultarNotaSpedy(spedyId).catch(() => null);
     if (depois?.status === "canceled") return pronto;
-    if (depois?.status && /cancel/i.test(depois.status)) {
+    if (cancelamentoEmAndamento(depois) || /processamento em andamento/i.test(erro.message)) {
       await aguardarCancelamento(spedyId);
       return pronto;
     }
@@ -971,15 +1178,112 @@ export const camposDaNotaAutorizada = (nota) => ({
  * Emite a nota de devolução e espera a SEFAZ autorizar (mesmo fluxo da
  * venda). `aoCriar(spedyId)` é chamado assim que a Spedy aceita a nota,
  * antes da espera: se a espera estourar, o app já sabe qual nota conferir
- * depois e não emite uma segunda.
+ * depois e não emite uma segunda. Devolve { campos, aviso } — o aviso diz
+ * quando a nota saiu sem o IBS/CBS.
  */
 export async function emitirNotaDevolucao({ aoCriar, ...args }) {
   const payload = montarNotaDevolucao(args);
-  // A devolução sai pelo mesmo CNPJ que emitiu a venda.
-  const emitente = emitenteDaVenda(args.venda, args.produtosPorId);
-  const criada = await criarNotaSpedy(payload, emitente);
-  await aoCriar?.(criada.id);
-  return camposDaNotaAutorizada(await aguardarAutorizacao(criada.id, emitente));
+  const { nota, aviso } = await emitirComIbsCbs(payload, aoCriar);
+  return { campos: camposDaNotaAutorizada(nota), aviso: aviso || avisoSemIbsCbsNoXml(nota, await xmlDaNota(nota.id)) };
+}
+
+/*
+ * ─── Remessa de caixas IFCO (NF-e de saída, CFOP 5.920) ─────────────────────
+ *
+ * As caixas IFCO são vasilhame retornável: vão ao cliente com a fruta e
+ * voltam vazias. A saída delas tem nota própria, separada da venda:
+ *   - CFOP 5.920 "Remessa de vasilhame ou sacaria" (6.920 quando o cliente é
+ *     de fora de Sergipe); o retorno, quando o cliente emite, é 1.921/2.921;
+ *   - natureza "Remessa de vasilhame", finalidade normal, sem cobrança
+ *     (pagamento "noPayment", tPag 90);
+ *   - um item só: a caixa IFCO, com a quantidade e o valor de cada caixa;
+ *   - ICMS CST 40 (isenta) pelo Convênio ICMS 88/91 (vasilhame retornável);
+ *     PIS/COFINS CST 08 (sem incidência: não há receita);
+ *   - sem o grupo IBS/CBS: o enquadramento da venda (cClassTrib 200014,
+ *     hortifrúti) não vale para caixa plástica, e remessa não é operação
+ *     onerosa. Se o contador indicar um cClassTrib, entra aqui.
+ * Tributação e NCM ficam nas constantes abaixo para ajustar com o contador.
+ */
+
+export const IFCO_NCM = "39231090"; // caixas plásticas (NCM 3923.10.90)
+export const IFCO_CODIGO = "IFCO";
+export const IFCO_DESCRICAO = "Caixa plastica IFCO retornavel (vasilhame)";
+const IFCO_ICMS_CST = "40";
+const IFCO_PIS_COFINS_CST = "08";
+const UF_EMPRESA = "SE";
+const OBSERVACAO_VASILHAME =
+  "Remessa de vasilhame retornavel (caixas IFCO). ICMS isento conforme Convenio ICMS 88/91.";
+
+/** CFOP da remessa: 5.920 dentro de Sergipe, 6.920 para outro estado. */
+export function cfopRemessaVasilhame(loja) {
+  const uf = String(loja?.uf || UF_EMPRESA).trim().toUpperCase();
+  return uf === UF_EMPRESA ? 5920 : 6920;
+}
+
+/**
+ * Corpo de POST /product-invoices da remessa de caixas IFCO. `venda` é
+ * opcional: quando há, a nota cita o pedido e a NF-e da venda.
+ */
+export function montarNotaRemessaIfco({ id, loja, caixas, valorUnitario, venda, observacao }) {
+  if (!loja) throw new Error("Escolha o cliente que recebe as caixas.");
+  const pendencias = pendenciasNfe(loja);
+  if (pendencias.length) {
+    throw new Error(
+      `O cadastro da loja "${loja.nome}" não está pronto para NF-e:\n• ${pendencias.join("\n• ")}\n\n` +
+      "Corrija em Clientes → abrir a loja → Editar, e emita de novo."
+    );
+  }
+  const qtd = Number(caixas);
+  if (!Number.isInteger(qtd) || qtd <= 0) throw new Error("Informe quantas caixas IFCO vão na remessa.");
+  const unitario = Number(Number(valorUnitario).toFixed(2));
+  if (!(unitario > 0)) throw new Error("Informe o valor de cada caixa IFCO (vai declarado na nota).");
+
+  const total = Number((qtd * unitario).toFixed(2));
+  const cfop = cfopRemessaVasilhame(loja);
+  const referencia = venda
+    ? `Caixas do pedido nº ${venda.numero ?? "?"}` +
+      (venda.nfeNumero ? `, NF-e de venda nº ${venda.nfeNumero}${venda.nfeSerie != null ? ` série ${venda.nfeSerie}` : ""}` : "") + "."
+    : "";
+
+  return {
+    integrationId: id,
+    effectiveDate: new Date().toISOString(),
+    operationNature: "Remessa de vasilhame",
+    isFinalCustomer: false,
+    receiver: destinatarioDaLoja(loja),
+    transport: { freightModality: FREIGHT_MODALITY_SEM_FRETE },
+    payments: [{ method: "noPayment", amount: 0 }],
+    additionalInformation: [referencia, observacao?.trim(), OBSERVACAO_VASILHAME].filter(Boolean).join(" "),
+    items: [{
+      code: IFCO_CODIGO,
+      description: IFCO_DESCRICAO,
+      ncm: IFCO_NCM,
+      cfop,
+      unit: "UN",
+      quantity: qtd,
+      unitAmount: unitario,
+      totalAmount: total,
+      unitTax: "UN",
+      quantityTax: qtd,
+      unitTaxAmount: unitario,
+      taxes: {
+        icms: { origin: 0, cst: IFCO_ICMS_CST },
+        pis: { cst: IFCO_PIS_COFINS_CST },
+        cofins: { cst: IFCO_PIS_COFINS_CST },
+      },
+    }],
+  };
+}
+
+/**
+ * Emite a remessa e espera a SEFAZ autorizar. `aoCriar(spedyId)` como na
+ * devolução: assim que a Spedy aceita, o app guarda o id para conferir
+ * depois se a espera estourar. Devolve os campos do registro autorizado.
+ */
+export async function emitirNotaRemessaIfco({ aoCriar, ...args }) {
+  const payload = montarNotaRemessaIfco(args);
+  const nota = await criarEAguardar(payload, aoCriar);
+  return { ...camposDaNotaAutorizada(nota), cfop: payload.items[0].cfop };
 }
 
 /*
@@ -994,21 +1298,59 @@ export async function emitirNotaDevolucao({ aoCriar, ...args }) {
 
 const PAGINA_SPEDY = 100;
 
+/** Repete a chamada quando a Spedy limita as requisições (HTTP 429): 2, 4, 8... segundos. */
+async function comEsperaSpedy(chamada) {
+  for (let tentativa = 1; ; tentativa++) {
+    try {
+      return await chamada();
+    } catch (e) {
+      if (e.status !== 429 || tentativa >= 6) throw e;
+      await aguardar(2 ** tentativa * 1000);
+    }
+  }
+}
+
 /** Todas as notas de produto da conta, página por página. */
-async function listarNotasSpedy() {
+export async function listarNotasSpedy() {
   const vistas = new Map();
-  for (let page = 1; page <= 200; page++) {
+  for (let page = 1; page <= 500; page++) {
     const qs = new URLSearchParams({ page: String(page), pageSize: String(PAGINA_SPEDY) });
-    const dados = await chamarSpedy("GET", `/product-invoices?${qs}`);
+    const dados = await comEsperaSpedy(() => chamarSpedy("GET", `/product-invoices?${qs}`));
     const lista = Array.isArray(dados) ? dados : dados?.items ?? dados?.data ?? [];
     // A API pode ignorar a paginação e devolver sempre a mesma página.
     const novas = lista.filter((n) => n?.id && !vistas.has(n.id));
     for (const n of novas) vistas.set(n.id, n);
     const total = Number(dados?.totalCount ?? dados?.total);
-    if (!novas.length || lista.length < PAGINA_SPEDY || dados?.hasNext === false
-      || (Number.isFinite(total) && vistas.size >= total)) break;
+    // Página com menos de PAGINA_SPEDY não é a última: a Spedy pode limitar
+    // o tamanho da página abaixo do pedido, e parar ali deixava de fora as
+    // notas mais antigas (a NF 113 sumia assim). Só para quando nada novo vem.
+    if (!novas.length || dados?.hasNext === false
+      || (Number.isFinite(total) && total > 0 && vistas.size >= total)) break;
   }
   return [...vistas.values()];
+}
+
+/**
+ * A nota da Spedy criada com este integrationId (qualquer situação), ou null.
+ * Serve para o registro que ficou "processando" sem o id da Spedy: o app foi
+ * fechado ou recarregado no meio da emissão, antes de a Spedy responder.
+ * Tenta a listagem filtrada; se a Spedy ignorar o filtro, varre a conta toda.
+ * Entre várias (reemissão), fica com a autorizada, senão a mais recente.
+ */
+export async function buscarNotaPorIntegrationId(integrationId) {
+  if (!integrationId) return null;
+  const escolher = (lista) => {
+    const doRegistro = lista.filter((n) => n?.id && n?.integrationId === integrationId);
+    if (!doRegistro.length) return null;
+    return doRegistro.find((n) => n.status === "authorized")
+      ?? doRegistro.sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")))[0];
+  };
+  const qs = new URLSearchParams({ integrationId });
+  const dados = await comEsperaSpedy(() => chamarSpedy("GET", `/product-invoices?${qs}`));
+  let achada = escolher(Array.isArray(dados) ? dados : dados?.items ?? dados?.data ?? []);
+  if (!achada) achada = escolher(await listarNotasSpedy());
+  // A listagem pode vir resumida: consulta pelo id para ter número, série e chave.
+  return achada ? consultarNotaSpedy(achada.id) : null;
 }
 
 /** Os dados que importam do XML da NF-e (procNFe ou NFe). */
@@ -1023,37 +1365,71 @@ export function dadosDoXmlNfe(xml) {
     numero: Number(tag(ide, "nNF")) || null,
     serie: tag(ide, "serie") === "" ? null : Number(tag(ide, "serie")),
     emitidaEm: tag(ide, "dhEmi") || null,
+    saidaEm: tag(ide, "dhSaiEnt") || null,
     tipo: tag(ide, "tpNF"), // 1 = saída, 0 = entrada
     finalidade: tag(ide, "finNFe"), // 4 = devolução
     chave,
     clienteNome: tag(dest, "xNome"),
     clienteCnpj: tag(dest, "CNPJ") || tag(dest, "CPF"),
     total: Number(tag(doc.getElementsByTagNameNS("*", "ICMSTot")[0], "vNF")) || 0,
+    temIbsCbs: doc.getElementsByTagNameNS("*", "IBSCBS").length > 0,
   };
 }
+
+const STATUS_NA_SPEDY = {
+  authorized: "AUTORIZADA",
+  rejected: "recusada pela SEFAZ",
+  denied: "denegada",
+  processing: "em processamento",
+  enqueued: "na fila",
+};
 
 const motivoCancelamentoSpedy = (nota) =>
   nota?.cancellation?.reason || nota?.cancellationReason || nota?.cancelReason || nota?.reason || "";
 
 /**
  * Canceladas na Spedy que o app não tem. `conhecidos` é o conjunto de ids da
- * Spedy já registrados (vendas, nfe_arquivadas, notas_entrada). `vendasPorId`
+ * Spedy já registrados (vendas, nfe_arquivadas, notas_entrada); `todas`, a
+ * listagem já lida (senão lê aqui). `vendasPorId`
  * liga a nota ao pedido pelo integrationId (= id da venda), quando o pedido
  * ainda existe (nota cancelada e reemitida no mesmo pedido).
  *
- * Devolve { recuperadas, falhas }: `recuperadas` já no formato de nfe_arquivadas.
+ * Devolve { recuperadas, falhas, puladas, todas }: `recuperadas` já no
+ * formato de nfe_arquivadas; `puladas` as canceladas que não são desta
+ * relação e por quê; `todas` a listagem da Spedy (para o diagnóstico de
+ * número faltando).
  */
-export async function recuperarCanceladasSpedy({ conhecidos, vendasPorId, aoProgredir }) {
-  const todas = await listarNotasSpedy();
-  const candidatas = todas.filter((n) => !conhecidos.has(n.id) && (!n.status || /cancel/i.test(n.status)));
+export async function recuperarCanceladasSpedy({ conhecidos, vendasPorId, aoProgredir, todas: lidas, consultarSempre = new Set() }) {
+  const todas = lidas ?? await listarNotasSpedy();
+  // A listagem pode trazer o status desatualizado: as de `consultarSempre`
+  // (número que falta na sequência do app) são consultadas de qualquer jeito.
+  const candidatas = todas.filter((n) => !conhecidos.has(n.id)
+    && (!n.status || /cancel/i.test(n.status) || consultarSempre.has(n.id)));
   const recuperadas = [];
   const falhas = [];
+  const puladas = []; // { numero, motivo }: lidas na Spedy mas fora desta relação
   for (let i = 0; i < candidatas.length; i++) {
     aoProgredir?.(i, candidatas.length);
     const resumo = candidatas[i];
     try {
-      const nota = await consultarNotaSpedy(resumo.id);
-      if (nota?.status !== "canceled") continue;
+      const nota = await comEsperaSpedy(() => consultarNotaSpedy(resumo.id));
+      if (nota?.status !== "canceled") {
+        const pedido = vendasPorId.get(nota?.integrationId)?.numero;
+        const cliente = nota?.receiver?.name;
+        const valor = Number(nota?.total?.invoiceAmount ?? nota?.totalAmount ?? nota?.amount);
+        const data = String(nota?.effectiveDate || "").slice(0, 10).split("-").reverse().join("/");
+        puladas.push({
+          numero: nota?.number ?? resumo.number ?? null,
+          motivo: `na Spedy ela está ${STATUS_NA_SPEDY[nota?.status] ?? `com status "${nota?.status || "?"}"`}, não cancelada`
+            + (pedido ? ` (emitida para o pedido #${pedido})` : "")
+            + [cliente, data, Number.isFinite(valor) && valor > 0 ? `R$ ${valor.toFixed(2).replace(".", ",")}` : ""]
+              .filter(Boolean).map((t) => ` · ${t}`).join(""),
+          // Para a pessoa conferir a nota: chave (SEFAZ) e DANFE.
+          spedyId: nota?.id,
+          chave: nota?.accessKey || "",
+        });
+        continue;
+      }
       let xml = {};
       try {
         const resp = await fetch(xmlUrlSpedy(nota.id));
@@ -1062,7 +1438,10 @@ export async function recuperarCanceladasSpedy({ conhecidos, vendasPorId, aoProg
         // Sem XML, fica com o que a Spedy devolveu na consulta.
       }
       // Nota de entrada/devolução é da aba Devoluções, não desta relação.
-      if (xml.tipo === "0" || xml.finalidade === "4") continue;
+      if (xml.tipo === "0" || xml.finalidade === "4") {
+        puladas.push({ numero: xml.numero ?? nota.number ?? null, motivo: "é nota de entrada/devolução (aba Devoluções)" });
+        continue;
+      }
       const venda = vendasPorId.get(nota.integrationId);
       recuperadas.push({
         spedyId: nota.id,
@@ -1084,5 +1463,5 @@ export async function recuperarCanceladasSpedy({ conhecidos, vendasPorId, aoProg
       falhas.push(`${resumo.number ? `NF ${resumo.number}` : resumo.id}: ${e.message}`);
     }
   }
-  return { recuperadas, falhas, total: todas.length };
+  return { recuperadas, falhas, puladas, todas, total: todas.length };
 }

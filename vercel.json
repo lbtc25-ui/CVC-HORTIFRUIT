@@ -3,8 +3,11 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "framework": "vite",
-  "functions": { "api/sefaz.js": { "maxDuration": 60 } },
-  "crons": [{ "path": "/api/sefaz?acao=sincronizar", "schedule": "0 10 * * *" }],
+  "functions": { "api/sefaz.js": { "maxDuration": 60 }, "api/agente-whatsapp.js": { "maxDuration": 60 } },
+  "crons": [
+    { "path": "/api/sefaz?acao=sincronizar", "schedule": "0 10 * * *" },
+    { "path": "/api/agente-whatsapp", "schedule": "0 18 * * *" }
+  ],
   "rewrites": [{ "source": "/((?!assets/|api/|.*\\.[a-zA-Z0-9]+$).*)", "destination": "/index.html" }],
   "headers": [
     {

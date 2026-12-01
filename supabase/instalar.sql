@@ -100,6 +100,7 @@ create table if not exists public.fornecedores (
   telefone       text,
   produto        text,
   cidade         text,
+  cnpj_cpf       text,
   status         text not null default 'ativo' check (status in ('ativo', 'inativo')),
   criado_em      timestamptz not null default now(),
   atualizado_em  timestamptz not null default now()
@@ -261,7 +262,7 @@ create table if not exists public.despesas (
   data           date not null default current_date,
   categoria      text not null
                    check (categoria in ('Combustíveis', 'Diaristas', 'Funcionários',
-                                        'Fretes', 'Manutenção', 'Investimentos',
+                                        'Fretes', 'Manutenção', 'Alimentação', 'Custos fixos', 'Investimentos',
                                         'Outros', 'Impostos')),
   descricao      text,
   valor          numeric(14,2) not null default 0 check (valor >= 0),

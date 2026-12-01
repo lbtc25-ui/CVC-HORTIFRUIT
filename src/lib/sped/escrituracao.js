@@ -3,10 +3,14 @@
  * "documentos" que os três arquivos — SPED Fiscal, SPED Contribuições e
  * Sintegra — escrituram do mesmo jeito.
  *
- * Uma nota entra com { xml, situacao, chave, numero, serie, emissao }:
+ * Uma nota entra com { xml, situacao, chave, numero, serie, emissao, ajustes? }:
  *   situacao  "autorizada" | "cancelada" | "denegada";
  *   xml       o XML autorizado (opcional para nota cancelada: sem ele a nota
- *             entra só como cancelada, com chave, série e número).
+ *             entra só como cancelada, com chave, série e número);
+ *   ajustes   na nota de terceiro com a conferência confirmada: por item,
+ *             { numero, cfop, cst, codigo?, descricao?, ncm?, quantidade?, unidade? }
+ *             (quantidade/unidade: a compra em caixa convertida para a
+ *             unidade do nosso produto; o valor do item não muda).
  *
  * Quem é a "empresa" (CNPJ do declarante) decide se a nota é saída (emitida
  * por nós) ou entrada (emitida por terceiro contra nós, ou nota de entrada
@@ -35,10 +39,12 @@ const SITUACAO = { autorizada: "00", cancelada: "02", denegada: "04" };
 export const codigoParticipante = (p) => p.cnpj || p.cpf || p.idEstrangeiro || "";
 
 /**
- * @param {{ cnpjEmpresa: string, notas: Array }} entrada
+ * @param {{ cnpjEmpresa: string, notas: Array, emissaoPorChave?: Map<string,string> }} entrada
+ *   emissaoPorChave: o dia de emissão das notas que o app conhece, para datar
+ *   a nota referenciada (C113) que não é do mesmo mês.
  * @returns {{ documentos: Array, avisos: string[] }}
  */
-export function montarDocumentos({ cnpjEmpresa, notas }) {
+export function montarDocumentos({ cnpjEmpresa, notas, emissaoPorChave }) {
   const empresa = soDigitos(cnpjEmpresa);
   const avisos = [];
   const documentos = [];
@@ -86,16 +92,54 @@ export function montarDocumentos({ cnpjEmpresa, notas }) {
       documento.frete = nfe.frete;
       documento.pagamentoIndicador = nfe.pagamentoIndicador;
       documento.natureza = nfe.natureza;
+      documento.chavesReferenciadas = nfe.referenciadas.filter((c) => c !== documento.chave);
       // Entrada com nota de terceiro: o CFOP do fornecedor vira o de entrada, e o
       // código do item ganha o CNPJ dele (cProd de dois fornecedores se repete).
+      // Com a conferência da nota confirmada (`nota.ajustes`, ver
+      // lib/conferenciaEntrada.js), valem o CFOP, o CST e o produto escolhidos.
       const converter = !proprio;
-      documento.itens = nfe.itens.map((i) => ({
-        ...i,
-        cfop: converter ? cfopDeEntrada(i.cfop) : i.cfop,
-        codigo: converter ? `${nfe.emitente.cnpj || nfe.emitente.cpf}_${i.codigo}` : i.codigo,
-      }));
+      const ajustes = converter && Array.isArray(nota.ajustes) ? nota.ajustes : [];
+      documento.itens = nfe.itens.map((i) => {
+        const item = {
+          ...i,
+          cfop: converter ? cfopDeEntrada(i.cfop) : i.cfop,
+          codigo: converter ? `${nfe.emitente.cnpj || nfe.emitente.cpf}_${i.codigo}` : i.codigo,
+        };
+        const a = ajustes.find((x) => Number(x.numero) === Number(i.numero));
+        if (!a) return item;
+        if (/^[123]\d{3}$/.test(a.cfop)) item.cfop = a.cfop;
+        if (/^\d{3}$/.test(a.cst ?? "")) item.icms = { ...i.icms, origem: a.cst[0], cst: a.cst.slice(1), simples: false };
+        if (a.codigo) Object.assign(item, { codigo: a.codigo, descricao: a.descricao || i.descricao, ncm: a.ncm || i.ncm });
+        if (a.codigo && Number(a.quantidade) > 0 && a.unidade) Object.assign(item, { quantidade: Number(a.quantidade), unidade: a.unidade });
+        return item;
+      });
     }
     documentos.push(documento);
+  }
+
+  // Notas referenciadas (C113 do SPED Fiscal): quase tudo sai da própria chave;
+  // a data vem da nota, se ela está neste lote ou o app a conhece.
+  const emissaoDoLote = new Map(documentos.filter((d) => d.chave && d.emissao).map((d) => [d.chave, d.emissao]));
+  for (const d of documentos) {
+    d.referenciadas = (d.chavesReferenciadas ?? []).map((ch) => {
+      let emissao = emissaoDoLote.get(ch) || emissaoPorChave?.get(ch) || "";
+      if (!emissao) {
+        emissao = `20${ch.slice(2, 4)}-${ch.slice(4, 6)}-01`;
+        avisos.push(`NF ${d.numero}: não achei a data da nota referenciada ${Number(ch.slice(25, 34))} — no C113 foi o dia 1º do mês dela; confira.`);
+      }
+      const proprio = ch.slice(6, 20) === empresa;
+      return {
+        chave: ch,
+        modelo: ch.slice(20, 22),
+        serie: String(Number(ch.slice(22, 25))),
+        numero: String(Number(ch.slice(25, 34))),
+        emissao,
+        emitenteProprio: proprio,
+        // A devolução desfaz a nota referenciada: entrada referencia saída, e vice-versa.
+        operacao: d.devolucao ? (d.operacao === "0" ? "1" : "0") : d.operacao,
+      };
+    });
+    delete d.chavesReferenciadas;
   }
 
   documentos.sort((a, b) => a.emissao.localeCompare(b.emissao) || Number(a.numero) - Number(b.numero));

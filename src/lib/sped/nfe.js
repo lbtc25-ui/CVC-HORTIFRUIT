@@ -124,6 +124,8 @@ export function lerNfe(xml) {
     tipo: texto(ide, "tpNF"), // 1 = saída, 0 = entrada
     finalidade: texto(ide, "finNFe"), // 4 = devolução
     natureza: texto(ide, "natOp"),
+    // Chaves das NF-e referenciadas (na devolução, a nota de venda devolvida).
+    referenciadas: [...new Set(lista(ide, "NFref").map((r) => soDigitos(texto(r, "refNFe"))).filter((c) => c.length === 44))],
     emitente: parte(filho(inf, "emit"), "enderEmit"),
     destinatario: parte(filho(inf, "dest"), "enderDest"),
     frete: texto(caminho(inf, "transp"), "modFrete") || "9",

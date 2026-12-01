@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import LeitorBoleto from "../components/LeitorBoleto";
 import { ExportarSecao } from "../components/MenuExportar";
@@ -119,6 +119,27 @@ const th = { textAlign: "left", fontSize: 12, color: COLORS.cinza, padding: "12p
 const td = { padding: "12px 14px", fontSize: 13 };
 const rodape = { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end", marginTop: 18 };
 
+/**
+ * Os outros pagamentos da mesma repetição: mesma empresa e mesma descrição,
+ * só mudando o número do fim — "(2/12)", "parcela 2/3", "— 3/10"…
+ * Vem em ordem de vencimento, incluindo o próprio. Sem número → só ele mesmo.
+ */
+function pagamentosDaRepeticao(boletos, boleto) {
+  const partes = (b) => {
+    const m = String(b.descricao ?? "").trim().match(/^(.*?)\s*(?:[-—–(]\s*)?(?:parcela\s*)?(\d{1,3})\s*\/\s*(\d{1,3})\s*\)?$/i);
+    return m && Number(m[2]) <= Number(m[3]) ? { base: m[1].trim().toLowerCase(), total: m[3] } : null;
+  };
+  const meu = partes(boleto);
+  if (!meu) return [boleto];
+  const nome = (t) => String(t ?? "").trim().toLowerCase();
+  return boletos
+    .filter((b) => {
+      const p = partes(b);
+      return p && p.base === meu.base && p.total === meu.total && nome(b.empresa) === nome(boleto.empresa);
+    })
+    .sort((a, b) => String(a.vencimento).localeCompare(String(b.vencimento)));
+}
+
 // ─── Janela de um pagamento (incluir, editar, apagar) ───────────────────────
 
 function EditorBoleto({ inicial, aviso, dados, categorias, podeRemover, gravar, remover, aoPagar, ver, aoFechar }) {
@@ -188,10 +209,30 @@ function EditorBoleto({ inicial, aviso, dados, categorias, podeRemover, gravar, 
     aoFechar();
   };
 
-  const apagar = () => {
-    if (!window.confirm("Apagar este pagamento da programação?")) return;
-    remover(reg.id);
+  // Pagamento que se repete: pergunta se apaga só este ou os outros meses também.
+  // Os já pagos nunca são apagados junto (são histórico do que saiu do caixa).
+  const [perguntandoApagar, setPerguntandoApagar] = useState(false);
+  const perguntaRef = useRef(null);
+  useEffect(() => {
+    if (perguntandoApagar) perguntaRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [perguntandoApagar]);
+  const repeticao = useMemo(
+    () => (inicial.id ? pagamentosDaRepeticao(dados.boletos, dados.boletos.find((b) => b.id === inicial.id) ?? inicial) : []),
+    [dados.boletos, inicial],
+  );
+  const outrosAbertos = repeticao.filter((b) => b.id !== inicial.id && !b.pago);
+  const proximosAbertos = outrosAbertos.filter((b) => String(b.vencimento) > String(inicial.vencimento));
+  const mesDe = (iso) => (iso ? `${MESES[Number(iso.slice(5, 7)) - 1]?.toLowerCase()}/${iso.slice(0, 4)}` : "");
+
+  const apagarVarios = (ids) => {
+    ids.forEach((id) => remover(id));
     aoFechar();
+  };
+
+  const apagar = () => {
+    if (outrosAbertos.length) { setPerguntandoApagar(true); return; }
+    if (!window.confirm("Apagar este pagamento da programação?")) return;
+    apagarVarios([reg.id]);
   };
 
   return (
@@ -255,6 +296,28 @@ function EditorBoleto({ inicial, aviso, dados, categorias, podeRemover, gravar, 
         {reg.pago && <Input label="Pago em" type="date" value={reg.dataPagamento} onChange={(e) => mudar({ dataPagamento: e.target.value })} />}
       </div>
       {erro && <div style={{ marginTop: 12 }}><Aviso>{erro}</Aviso></div>}
+      {perguntandoApagar && (
+        <div ref={perguntaRef} style={{ marginTop: 12 }}>
+          <Aviso tom="atencao">
+            <b>Este pagamento se repete ({repeticao.length} vezes). O que você quer apagar?</b>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+              <Btn variant="danger" onClick={() => apagarVarios([reg.id])}>Só este ({mesDe(inicial.vencimento)})</Btn>
+              {proximosAbertos.length > 0 && proximosAbertos.length < outrosAbertos.length && (
+                <Btn variant="danger" onClick={() => apagarVarios([reg.id, ...proximosAbertos.map((b) => b.id)])}>
+                  Este e os próximos ({proximosAbertos.length + 1})
+                </Btn>
+              )}
+              <Btn variant="danger" onClick={() => apagarVarios([reg.id, ...outrosAbertos.map((b) => b.id)])}>
+                Todos os meses ({outrosAbertos.length + 1})
+              </Btn>
+              <Btn variant="secondary" onClick={() => setPerguntandoApagar(false)}>Não apagar</Btn>
+            </div>
+            {repeticao.some((b) => b.pago && b.id !== inicial.id) && (
+              <div style={{ marginTop: 8, fontSize: 13 }}>Os meses que já foram pagos não são apagados.</div>
+            )}
+          </Aviso>
+        </div>
+      )}
       <div style={rodape}>
         {reg.id && podeRemover && <Btn variant="danger" icon="trash" onClick={apagar} style={{ marginRight: "auto" }}>Apagar</Btn>}
         {reg.id && !inicial.pago && <Btn variant="ghost" icon="check" onClick={() => aoPagar(inicial)}>Pagar</Btn>}

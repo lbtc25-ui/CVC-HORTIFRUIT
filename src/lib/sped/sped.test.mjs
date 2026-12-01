@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { gerarSpedContribuicoes } from "./contribuicoes.js";
 import { montarDocumentos } from "./escrituracao.js";
-import { gerarSpedFiscal } from "./fiscal.js";
+import { gerarSpedFiscal, versaoLeiauteFiscal } from "./fiscal.js";
 import { periodoDoMes } from "./formato.js";
 import { lerNfe } from "./nfe.js";
 import { gerarSintegra } from "./sintegra.js";
@@ -82,7 +82,7 @@ const campos = (linha) => linha.split("|").length - 2;
 
 test("SPED Fiscal: tamanho dos registros e bloco 9 batem", () => {
   const { linhas } = gerarSpedFiscal({ empresa, periodo, documentos });
-  assert.ok(linhas[0].startsWith("|0000|019|0|01092026|30092026|CARVALHO CRUZ LTDA|11222333000181||SE|270000001|2800308"));
+  assert.ok(linhas[0].startsWith("|0000|020|0|01092026|30092026|CARVALHO CRUZ LTDA|11222333000181||SE|270000001|2800308"));
   assert.equal(campos(linhas[0]), 15);
   assert.ok(linhas.at(-1).startsWith("|9999|"));
   const por = (reg) => linhas.filter((l) => l.startsWith(`|${reg}|`));
@@ -118,8 +118,40 @@ test("os blocos vêm completos e na ordem do leiaute", () => {
   assert.equal(ordemDosBlocos(fiscal), "0BCDEGHK19");
   const contrib = gerarSpedContribuicoes({ empresa, periodo, documentos }).linhas;
   assert.equal(ordemDosBlocos(contrib), "0ACDFIMP19");
-  for (const b of ["B", "D", "E", "G", "H", "K", "1"]) {
+  for (const b of ["B", "D", "E", "G", "H", "K"]) {
     assert.ok(fiscal.includes(`|${b}001|1|`) && fiscal.includes(`|${b}990|2|`), b);
+  }
+  // Bloco 1 nunca vai vazio: o 1010 é obrigatório. Sem recebimento eletrônico, IND_CART = N e nenhum 1601.
+  assert.ok(fiscal.includes("|1001|0|") && fiscal.includes("|1990|3|"));
+  assert.ok(fiscal.includes("|1010|N|N|N|N|N|N|N|N|N|N|N|N|N|"));
+  assert.ok(!fiscal.some((l) => l.startsWith("|1601|")));
+});
+
+test("SPED Fiscal: recebimentos por Pix/cartão viram 1601, com a instituição no 0150", () => {
+  const BB = { cnpj: "00.000.000/0001-91", nome: "BANCO DO BRASIL SA", codMunicipio: "5300108", logradouro: "SAUN QUADRA 5 LOTE B", numero: "SN", bairro: "ASA NORTE" };
+  const ITAU = { cnpj: "60701190000104", nome: "ITAU UNIBANCO SA", codMunicipio: "3550308", logradouro: "PCA ALFREDO EGYDIO DE SOUZA ARANHA", numero: "100", bairro: "PARQUE JABAQUARA" };
+  const r = gerarSpedFiscal({
+    empresa, periodo, documentos,
+    recebimentosEletronicos: [
+      { ...BB, vendas: "1.200,50", outros: "300" },
+      { ...BB, vendas: 99.5 },                       // mesma instituição: soma numa linha só
+      { ...ITAU, vendas: "", outros: "" },          // lembrada do mês anterior, sem valor: fica de fora
+      { cnpj: "11111111111111", nome: "X", vendas: "10" }, // CNPJ inválido: aviso
+    ],
+  });
+  const por = (reg) => r.linhas.filter((l) => l.startsWith(`|${reg}|`));
+  assert.deepEqual(por("1601"), ["|1601|00000000000191||1300,00|0,00|300,00|"]);
+  assert.ok(por("1010")[0].startsWith("|1010|N|N|N|N|N|N|S|"));
+  assert.equal(campos(por("1010")[0]), 14);
+  assert.ok(por("0150").some((l) => l.startsWith("|0150|00000000000191|BANCO DO BRASIL SA|01058|00000000000191|||5300108|")));
+  assert.ok(!por("0150").some((l) => l.includes("60701190000104")));
+  assert.equal(r.avisos.length, 1);
+  assert.match(r.avisos[0], /CNPJ da instituição inválido/);
+  assert.equal(r.totalEletronico, 1600);
+  assert.equal(Number(por("1990")[0].split("|")[2]), 4);
+  for (const l of por("9900")) {
+    const [, , reg, qtd] = l.split("|");
+    if (reg !== "9900") assert.equal(r.linhas.filter((x) => x.startsWith(`|${reg}|`)).length, Number(qtd), reg);
   }
 });
 
@@ -156,4 +188,71 @@ test("SPED Fiscal: inscrição municipal da CVC no 0000", () => {
   const { linhas } = gerarSpedFiscal({ empresa: cvc, periodo, documentos });
   assert.equal(linhas[0].split("|")[12], "2430030");
   assert.equal(campos(linhas[0]), 15);
+});
+
+test("a conferência confirmada troca código, CFOP e CST do item na entrada", () => {
+  const ajustes = [{ numero: 1, cfop: "1102", cst: "040", codigo: "PRD00009", descricao: "Maçã Fuji", ncm: "08081000" }];
+  const { documentos: docs } = montarDocumentos({ cnpjEmpresa: NOSSO, notas: [{ xml: compra, situacao: "autorizada", ajustes }] });
+  const [i] = docs[0].itens;
+  assert.equal(i.codigo, "PRD00009");
+  assert.equal(i.cfop, "1102");
+  assert.equal(i.icms.cst, "40");
+  assert.equal(i.ncm, "08081000");
+  // Sem conferência, fica o código do fornecedor com o CNPJ dele.
+  const sem = montarDocumentos({ cnpjEmpresa: NOSSO, notas: [{ xml: compra, situacao: "autorizada" }] }).documentos[0].itens[0];
+  assert.equal(sem.codigo, `${FORNECEDOR}_PRD001`);
+});
+
+test("a conversão de unidade da conferência troca quantidade e unidade, sem mexer no valor", () => {
+  const original = montarDocumentos({ cnpjEmpresa: NOSSO, notas: [{ xml: compra, situacao: "autorizada" }] }).documentos[0].itens[0];
+  const ajustes = [{ numero: 1, cfop: "1102", cst: "040", codigo: "PRD00009", descricao: "Maçã Fuji", ncm: "08081000", quantidade: 200, unidade: "KG" }];
+  const [i] = montarDocumentos({ cnpjEmpresa: NOSSO, notas: [{ xml: compra, situacao: "autorizada", ajustes }] }).documentos[0].itens;
+  assert.equal(i.quantidade, 200);
+  assert.equal(i.unidade, "KG");
+  assert.equal(i.valorProduto, original.valorProduto);
+  // Sem o código do nosso produto não converte: o item segue como o do fornecedor.
+  const semCodigo = [{ numero: 1, cfop: "1102", cst: "040", quantidade: 200, unidade: "KG" }];
+  const [j] = montarDocumentos({ cnpjEmpresa: NOSSO, notas: [{ xml: compra, situacao: "autorizada", ajustes: semCodigo }] }).documentos[0].itens;
+  assert.equal(j.quantidade, original.quantidade);
+});
+
+test("versão do leiaute do SPED Fiscal acompanha o ano", () => {
+  assert.equal(versaoLeiauteFiscal("2024"), "018");
+  assert.equal(versaoLeiauteFiscal("2025"), "019");
+  assert.equal(versaoLeiauteFiscal("2026"), "020");
+});
+
+test("SPED Fiscal: devolução emitida pelo cliente leva a venda referenciada no C110/C113", () => {
+  const chaveDev = "28260944555666000199550010000000071123456780";
+  const chaveAntiga = "28260811222333000181550010000000991123456780"; // venda de agosto, fora do lote
+  const devCliente = nfe({
+    chave: chaveDev, num: "7", fin: "4", emit: parte("emit", CLIENTE, "MERCADO BOM PRECO", "270000002"), dest: parte("dest", NOSSO, "CARVALHO CRUZ LTDA", "270000001"),
+    itens: item(1, "X1", "LARANJA PERA", "5202", 200, ICMS40, PIS(200)), vNF: "200.00",
+  }).replace("</finNFe>", `</finNFe><NFref><refNFe>${chave(1)}</refNFe></NFref><NFref><refNFe>${chaveAntiga}</refNFe></NFref>`);
+  const lote = [{ xml: venda, situacao: "autorizada" }, { xml: devCliente, situacao: "autorizada" }];
+  const { documentos: docs, avisos: av } = montarDocumentos({
+    cnpjEmpresa: NOSSO, notas: lote, emissaoPorChave: new Map([[chaveAntiga, "2026-08-25"]]),
+  });
+  assert.equal(av.length, 0);
+  const { linhas } = gerarSpedFiscal({ empresa, periodo, documentos: docs });
+  const iDev = linhas.findIndex((l) => l.startsWith("|C100|0|1|") && l.includes(chaveDev));
+  assert.deepEqual(linhas.slice(iDev + 1, iDev + 4), [
+    "|C110|000001|Devolucao referente a NF-e 1, 99|",
+    `|C113|1|0|${CLIENTE}|55|1||1|18092026|${chave(1)}|`,
+    `|C113|1|0|${CLIENTE}|55|1||99|25082026|${chaveAntiga}|`,
+  ]);
+  assert.ok(linhas[iDev + 4].startsWith("|C170|"));
+  assert.ok(linhas.includes("|0450|000001|Documento fiscal referenciado|"));
+  assert.ok(linhas.findIndex((l) => l.startsWith("|0450|")) > linhas.findLastIndex((l) => l.startsWith("|0200|")));
+  for (const l of linhas.filter((x) => x.startsWith("|9900|"))) {
+    const [, , reg, qtd] = l.split("|");
+    if (reg !== "9900") assert.equal(linhas.filter((x) => x.startsWith(`|${reg}|`)).length, Number(qtd), reg);
+  }
+  // Sem a data da nota antiga, avisa e usa o dia 1º do mês da chave.
+  const semData = montarDocumentos({ cnpjEmpresa: NOSSO, notas: lote });
+  assert.equal(semData.avisos.length, 1);
+  assert.equal(semData.documentos[1].referenciadas[1].emissao, "2026-08-01");
+  // Nota sem referência não ganha C110, e o arquivo sem nenhuma não ganha 0450.
+  const semRef = gerarSpedFiscal({ empresa, periodo, documentos }).linhas;
+  assert.ok(!semRef.some((l) => /^\|(C110|C113|0450)\|/.test(l)));
 });

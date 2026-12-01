@@ -11,6 +11,10 @@
 //   - NFeRecepcaoEvento4: a manifestação do destinatário (ciência,
 //     confirmação, desconhecimento, operação não realizada), assinada com o
 //     certificado A1 da empresa.
+// E um da SVRS, a autorizadora de Sergipe:
+//   - NFeConsultaProtocolo4: a situação de uma nota pela chave. Para nota
+//     cancelada, devolve o procEventoNFe do cancelamento (evento assinado +
+//     protocolo da SEFAZ) — o XML que a Spedy não entrega pela API.
 
 import crypto from "node:crypto";
 import zlib from "node:zlib";
@@ -25,15 +29,19 @@ export const URLS = {
   producao: {
     distribuicao: "https://www1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx",
     evento: "https://www.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx",
+    consulta: "https://nfe.svrs.rs.gov.br/ws/NfeConsulta/NfeConsulta4.asmx",
   },
   homologacao: {
     distribuicao: "https://hom1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx",
     evento: "https://hom1.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx",
+    consulta: "https://nfe-homologacao.svrs.rs.gov.br/ws/NfeConsulta/NfeConsulta4.asmx",
   },
 };
 
 export const ACAO_DISTRIBUICAO = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe/nfeDistDFeInteresse";
 export const ACAO_EVENTO = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4/nfeRecepcaoEvento";
+export const ACAO_CONSULTA = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeConsultaProtocolo4/nfeConsultaNF";
+const TP_EVENTO_CANCELAMENTO = "110111";
 
 /**
  * Manifestações do destinatário. A chave é o nome que o app usa (o mesmo
@@ -110,6 +118,12 @@ export function montarDistribuicao({ tpAmb, cUFAutor, cnpj, ultNSU, chave }) {
     : `<distNSU><ultNSU>${String(ultNSU ?? 0).padStart(15, "0")}</ultNSU></distNSU>`;
   const dist = `<distDFeInt xmlns="${NS_NFE}" versao="1.01"><tpAmb>${tpAmb}</tpAmb><cUFAutor>${cUFAutor}</cUFAutor><CNPJ>${cnpj}</CNPJ>${consulta}</distDFeInt>`;
   return envelope(`<nfeDistDFeInteresse xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe"><nfeDadosMsg>${dist}</nfeDadosMsg></nfeDistDFeInteresse>`);
+}
+
+/** Consulta da situação de uma nota pela chave (NFeConsultaProtocolo4). */
+export function montarConsultaSituacao({ tpAmb, chave }) {
+  const cons = `<consSitNFe xmlns="${NS_NFE}" versao="4.00"><tpAmb>${tpAmb}</tpAmb><xServ>CONSULTAR</xServ><chNFe>${chave}</chNFe></consSitNFe>`;
+  return envelope(`<nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeConsultaProtocolo4">${cons}</nfeDadosMsg>`);
 }
 
 /** "2026-09-26T14:03:09-03:00" — hora de Brasília, que é o fuso de Sergipe. */
@@ -209,6 +223,27 @@ export function lerRetornoEvento(resposta) {
     nProt: evento ? tag(evento, "nProt") : "",
     dhRegEvento: evento ? tag(evento, "dhRegEvento") : "",
     xml: evento,
+  };
+}
+
+/**
+ * Resposta da consulta de situação. `cancelamento` é o procEventoNFe do
+ * cancelamento homologado, pronto para gravar como arquivo (com o
+ * namespace da NF-e, que na resposta vem herdado de <retConsSitNFe>).
+ */
+export function lerConsultaSituacao(resposta) {
+  const ret = bloco(resposta, "retConsSitNFe");
+  if (!ret) throw new Error(`Resposta inesperada da SEFAZ: ${String(resposta).slice(0, 300)}`);
+  const cabecalho = ret.replace(/<(?:[\w-]+:)?(protNFe|procEventoNFe)[\s>][\s\S]*?<\/(?:[\w-]+:)?\1>/g, "");
+  const cancelamento = [...ret.matchAll(/<(?:[\w-]+:)?procEventoNFe[\s>][\s\S]*?<\/(?:[\w-]+:)?procEventoNFe>/g)]
+    .map(([xml]) => xml)
+    .find((xml) => tag(xml, "tpEvento") === TP_EVENTO_CANCELAMENTO && ["135", "155"].includes(tag(bloco(xml, "retEvento"), "cStat")));
+  return {
+    cStat: tag(cabecalho, "cStat"),
+    xMotivo: tag(cabecalho, "xMotivo"),
+    cancelamento: cancelamento
+      ? `<?xml version="1.0" encoding="UTF-8"?>${/^<procEventoNFe\s[^>]*xmlns=/.test(cancelamento) ? cancelamento : cancelamento.replace(/^<procEventoNFe/, `<procEventoNFe xmlns="${NS_NFE}"`)}`
+      : null,
   };
 }
 

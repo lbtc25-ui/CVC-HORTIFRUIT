@@ -44,6 +44,44 @@ Carga do histórico (planilha + WhatsApp até 05/10/2026): ver
 - Rodar `supabase/migracao-68-cvc-empresa-padrao.sql` no banco da CVC (uma vez só).
 - Recuperação de notas canceladas (`recuperarCanceladasSpedy`) lê só a conta da CVC.
 
+## Atualizações trazidas da Carvalho Cruz
+
+A CVC foi copiada da Carvalho no PR #161 (05/10/2026). Em 01/12/2026 entraram
+as atualizações da Carvalho até o PR #229 (programação de pagamentos com
+sininho, inventário de bens, relatórios e conciliação bancária, calculadora
+de margem, agente WhatsApp, Minha Rota offline, abastecimento pelo motorista,
+notas de entrada com conversão de unidade, SPED, fechamento dos CDs etc.).
+Ficaram como na CVC: marca e nomes de arquivo, a aba Frutas, uma conta Spedy
+só e a emissão de NF-e desligada (inclusive a remessa de caixas IFCO).
+
+No banco da CVC, rode **uma vez cada**, nesta ordem (depois das 68–70 da CVC):
+
+```
+migracao-68-sacos-por-caixa.sql
+migracao-69-configuracoes.sql
+migracao-70-fechamento-cds.sql
+migracao-71-abastecimento-motorista.sql
+migracao-72-confirmar-abastecimento.sql
+migracao-73-preco-pedido-geral.sql
+migracao-74-unidade-pedido-geral.sql
+migracao-75-remessas-ifco.sql
+migracao-76-agente-whatsapp.sql
+migracao-76-categorias-alimentacao-custos-fixos.sql
+migracao-77-agente-whatsapp-meta.sql
+migracao-78-programacao-pagamentos.sql
+migracao-79-conferencia-com-nfe.sql
+migracao-80-avisos-pagamentos-ntfy.sql
+migracao-81-pdf-do-boleto.sql
+migracao-82-sininho-avisos-pagamentos.sql
+migracao-83-varios-avisos-pagamentos.sql
+migracao-84-cnpj-fornecedores.sql
+migracao-84-inventario-bens.sql
+```
+
+**Não** rode `reclassificar-outros-2026-11.sql`: é correção dos lançamentos
+da Carvalho. Para o agente WhatsApp, configure na Vercel `CRON_SECRET` e
+`WHATSAPP_WEBHOOK_TOKEN` (ver `.env.example`).
+
 ---
 
 # Base: Distribuidora Carvalho Cruz
@@ -61,6 +99,12 @@ Aplicação **React + Vite**, instalável como **PWA**, que **funciona sem inter
 da planilha calculado sozinho: receita, despesas, mercadoria, resultado, quilos
 vendidos, preço médio e custo médio por quilo. Mais alerta de contas vencidas e
 de estoque negativo.
+
+**Despesas que entram no resultado**: um botão por categoria (Investimentos
+começa fora) escolhe o que conta no resultado do Painel e do Financeiro. A
+escolha vale para todo mundo, em qualquer aparelho — exige a
+[`migracao-69-configuracoes.sql`](supabase/migracao-69-configuracoes.sql);
+sem ela, fica só no aparelho.
 
 ### 🛒 Vendas
 O pedido como na planilha: **rede → loja**, produto vendido em saco ou a
@@ -152,13 +196,183 @@ cada cliente guarda o histórico (quem marcou, quando e por quê). Exige a
 Conta em
 [`src/lib/previsaoPedidos.js`](src/lib/previsaoPedidos.js).
 
+### 💬 Agente WhatsApp
+Mensagens **automáticas** para os clientes pelo número de WhatsApp da
+distribuidora, **totalmente configuradas no app** por **regras de envio**
+(aba **Agente WhatsApp**). Cada regra diz:
+
+- **Quando** (o gatilho): pedido recebido pelo link · pedido confirmado ·
+  pedido cancelado · saiu para entrega (romaneio, *Iniciar rota*) · pedido
+  entregue (QR da nota lido na loja) · promotor em loja (*Minha Rota*) ·
+  lembrete na véspera · pedido que não veio (os dois lembretes às 15h, com a
+  conta da **Previsão de Pedidos**).
+- **Para quem:** todas as lojas, só algumas **redes** ou só algumas **lojas**,
+  e as lojas que ficam de fora. A mensagem vai para o telefone da loja (ou o
+  da rede, se a loja não tiver), o da rede, os dois, ou **nenhum cliente**. Dá
+  para pôr **números da equipe em cópia**, por exemplo para avisar o
+  escritório quando o promotor chega na MIX.
+- **Condições:** dias da semana, faixa de horário, origem do pedido (link ou
+  equipe), valor mínimo, quilos mínimos, se o pedido tem certos produtos,
+  janela de horas para o que sobe atrasado do offline e, nos lembretes, se
+  inclui quem tem ritmo irregular.
+- **O texto:** com campos que o agente preenche: `{loja}`, `{rede}`,
+  `{nome_loja}`, `{pedido}`, `{entrega}`, `{itens}`, `{valor}`, `{kg}`,
+  `{hora}`, `{motorista}`, `{promotor}`, `{dia}` e `{link}`. Ao lado aparece a
+  prévia de como chega no WhatsApp.
+
+Para cada acontecimento vale a **primeira regra ligada que se encaixar**, de
+cima para baixo (↑ ↓ na lista). Ponha as específicas acima da geral: por
+exemplo, *Confirmado PETROX, pedido ≥ R$ 500, para loja e rede* acima de
+*Pedido confirmado, todas as lojas*. Gatilho sem regra não manda nada. Na
+edição dá para **duplicar**, **excluir** e **testar com uma loja**: o teste
+mostra se a regra vale para ela agora, para que números iria e o texto, sem
+mandar nada. A migração já cria uma regra por gatilho com os textos de sempre
+(as de pedido recebido e cancelado vêm desligadas).
+
+**Primeiro contato: o convite.** A primeira mensagem para cada número é uma
+pergunta: *“Deseja receber atualizações em tempo real sobre os seus pedidos na
+Carvalho Cruz? Responda SIM ou NÃO.”* Nenhuma atualização sai para o número
+até ele responder **SIM**. Quem responde **NÃO** não recebe nada, e quem
+aceitou pode parar depois mandando **SAIR**. O convite sai sozinho no primeiro
+aviso que a loja teria, ou na hora, pelo botão **Convidar** (na aba ou na
+ficha da loja). A permissão vale **por número**: o gerente que cuida de três
+lojas pelo mesmo celular responde uma vez só. Um “não, tudo certo” em resposta
+a um pedido **não** descadastra ninguém: depois de aceitar, só SAIR, PARAR ou
+CANCELAR, sozinhos na mensagem, param os avisos.
+
+**Convite e respostas:** os textos também se editam na aba, mas não se
+desligam, porque são eles que pedem e confirmam a permissão. Cada regra manda
+**no máximo uma vez** por acontecimento e número. Pedido confirmado e
+cancelado só valem para entrega de hoje em diante. Lançamentos feitos no SQL
+Editor (importação, correção) não mandam nada.
+
+Na aba **Agente WhatsApp** (sócio master e assistente): ligar e desligar, os
+dados da conexão, as **regras**, o **modo teste** (todas as mensagens vão
+para um número só), a prévia de *quem recebe o lembrete hoje*, o
+**histórico** com o status de cada mensagem (enviada, erro, não enviada e o
+motivo, como *loja sem telefone* ou *aguardando o cliente responder SIM*, e as
+respostas recebidas) e a lista de lojas, com a resposta de cada uma ao convite,
+o botão **Convidar** e a chave para **não mandar** a uma loja. O mesmo
+*Enviar / Não enviar* e o convite estão na **ficha da loja**, em Clientes, e o
+botão **WhatsApp ligado/desligado** fica no cabeçalho de todas as telas. O telefone é o da loja; sem ele, o da rede. Só o
+sócio master mexe na configuração e nas regras; o assistente vê tudo.
+
+**Provedor.** Três opções, escolhidas em *Conexão*:
+
+- **Meta oficial (Z-API Omni)** — a recomendada. O número da distribuidora
+  conectado à API oficial do WhatsApp pelo [Z-API Omni](https://app.omni.z-api.io),
+  de preferência em **Coexistência**, que mantém o app WhatsApp Business no
+  celular com o histórico. Não tem risco de bloqueio, mas a Meta exige
+  **modelos aprovados** para o que a empresa inicia e cobra por mensagem
+  (utilidade ≈ R$ 0,035, tabela de 26/10/2026). Detalhes abaixo.
+- **Z-API** ou **Evolution API** — WhatsApp **não oficial**, número conectado
+  pelo QR code, texto livre e sem cobrança por mensagem. ⚠️ O WhatsApp pode
+  bloquear o número se ele mandar muita mensagem para quem não espera.
+
+#### API oficial (Z-API Omni)
+
+O texto de cada regra **vira um modelo da Meta**: os `{campos}` viram
+`{{1}}`, `{{2}}`… e os valores vão no envio. A lista de itens vai numa linha
+só (*60 sc Laranja Pera; 10 kg Abóbora*), porque a Meta não aceita quebra de
+linha nos valores. O cartão **Modelos da Meta** da aba manda os modelos que
+faltam para aprovação e mostra a situação de cada um: aprovado, em análise,
+reprovado ou *ajuste o texto*. O editor já avisa o que a Meta recusaria, como
+texto que começa ou termina com um campo, dois campos colados ou campo demais
+para pouco texto.
+
+- **Mudou o texto de uma regra?** Vira um modelo novo, que precisa de nova
+  aprovação. Até lá continua saindo o texto aprovado antes. Uma regra sem
+  modelo aprovado não manda nada, e o histórico explica o porquê.
+- **O convite** é um modelo com os botões **"Sim, quero receber"** e **"Não
+  quero"**. A resposta ao SIM ou ao NÃO sai como texto livre, porque o
+  cliente acabou de falar e a janela de 24 h está aberta.
+- **O teste da Conexão** é texto livre: só chega se o número mandou mensagem
+  para a distribuidora nas últimas 24 h.
+- **Status dos modelos:** é atualizado no botão do cartão e sozinho, todo dia,
+  antes dos lembretes.
+
+**Como ligar pela API oficial:**
+1. Rode no Supabase a [`migracao-77-agente-whatsapp-meta.sql`](supabase/migracao-77-agente-whatsapp-meta.sql),
+   depois da 76.
+2. No **Omni** ([app.omni.z-api.io](https://app.omni.z-api.io)), conecte o
+   número: **Conectar canais → Meta Cloud API (Oficial) → Conectar**. Na
+   janela da Meta, escolha conectar o número que **já usa o app WhatsApp
+   Business** (Coexistência). Você vai receber um código e ler um QR code no
+   app. Requisitos: portfólio no Meta Business (de preferência verificado),
+   ser administrador, número com histórico de uso no app, e **abrir o app pelo
+   menos a cada 15 dias**. O WhatsApp Desktop para Windows deixa de funcionar.
+3. Na Meta (Business Manager → Pagamentos do WhatsApp), cadastre uma
+   **forma de pagamento**: sem ela os modelos não são entregues.
+4. No Omni, em **Segurança**, gere a **Secret Key**. Copie também o **ID do
+   canal**, em *Conexões → Detalhes*.
+5. Na Vercel: `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET` e
+   `WHATSAPP_WEBHOOK_TOKEN`, depois *Redeploy*.
+6. Na aba **Agente WhatsApp → Conexão**, preencha o provedor *Meta oficial
+   (Z-API Omni)*, o ID do canal, a Secret Key, o endereço do app e o modo
+   teste, e toque em **Salvar**. Toque em **Cadastrar webhook no Omni**.
+7. Em **Modelos da Meta**, toque em **Enviar para a Meta e atualizar**.
+   Espere a aprovação (minutos a horas) e toque de novo para atualizar.
+8. Ligue o agente. No modo teste, o convite chega para você: toque em
+   *Sim, quero receber* e acompanhe as atualizações.
+
+#### Z-API ou Evolution (não oficial)
+
+**Como ligar:**
+1. Crie a instância na Z-API (ou na Evolution) e leia o QR code com o
+   WhatsApp da distribuidora.
+2. Rode a [`migracao-76-agente-whatsapp.sql`](supabase/migracao-76-agente-whatsapp.sql)
+   no SQL Editor (depois da 21, da 37 e da 56). Ela liga o `pg_net` e o
+   `pg_cron`; se o `pg_cron` não ligar, ative-o em *Database → Extensions* e
+   rode de novo.
+3. Na Vercel, cadastre `SUPABASE_SERVICE_ROLE_KEY` e `CRON_SECRET` (se ainda
+   não tem, por causa das notas recebidas) e `WHATSAPP_WEBHOOK_TOKEN` (uma
+   senha longa e aleatória), e publique. O cron diário de
+   [`api/agente-whatsapp.js`](api/agente-whatsapp.js) manda os lembretes;
+   [`api/whatsapp-webhook.js`](api/whatsapp-webhook.js) recebe as respostas.
+4. No provedor, cadastre o webhook de mensagem recebida (Z-API: *Webhooks →
+   Ao receber*; Evolution: webhook da instância com o evento
+   `MESSAGES_UPSERT`):
+   `https://seu-app.vercel.app/api/whatsapp-webhook?token=<WHATSAPP_WEBHOOK_TOKEN>`.
+   Sem ele o convite sai, mas o SIM não chega e nenhuma atualização é enviada.
+5. Na aba **Agente WhatsApp**: escolha o provedor, cole a instância e o token
+   (na Z-API, também o *Client-Token* da conta), o endereço do app (para o
+   link de pedido), um número seu em **Modo teste**, e ligue o agente. Toque
+   em **Enviar teste**. Revise as **Regras de envio** (quem recebe o quê).
+6. Deixe um dia no modo teste para ver as mensagens chegando no seu celular.
+   No modo teste o convite também chega para você: responda SIM para ver as
+   atualizações. Quando estiver bom, apague o número do modo teste e salve: a
+   partir daí cada cliente recebe primeiro o convite.
+
+Os dados da instância (e a Secret Key do Omni) ficam no schema `privado` do banco. O app sabe só se
+estão preenchidos e nunca lê o token.
+
 ### 🛒 Compras
 A mercadoria que entra, por **fruta** e fornecedor, com peso e preço do quilo.
 É daqui que sai o **custo médio por quilo** — o número que diz se a venda deu
 lucro. A média é ponderada pelo peso, não média de médias.
 
+### 🧮 Calculadora de margem
+Escolha o **produto** e a **margem de lucro desejada** e a tela diz quanto deve
+custar o **quilo** (e o saco, quando o produto é vendido em saco). Os dois
+custos do quilo podem vir **do sistema** ou ser **digitados**: a
+**mercadoria** é o custo médio de compra da fruta no período escolhido (sem
+compra no período, todo o histórico) e o **custo operacional** é o mesmo do
+Painel — despesas, combustível e folha ÷ kg vendidos, sem as categorias que
+estão fora do resultado. Dá para somar **taxas e impostos** sobre a venda (%).
+A margem é sobre o preço de venda, como no Painel:
+`preço = custo ÷ (1 − margem − taxas)` — 20% de margem pede 25% em cima do
+custo. Mostra também a margem que o preço praticado hoje dá e uma tabela com
+outras margens. Só o sócio master vê (pode liberar para um assistente). Conta
+em [`src/lib/margem.js`](src/lib/margem.js).
+
 ### 🚚 Fornecedores
-Cadastro com produto principal e localidade, em cards, com status ativo/inativo.
+Cadastro com produto principal, localidade e **CNPJ / CPF**, em cards, com
+status ativo/inativo; cada card tem **Editar**. O documento é conferido
+(dígitos verificadores, sem repetir entre fornecedores), entra na busca e é
+o que liga o fornecedor ao extrato na conciliação bancária. Nas Notas
+recebidas, o fornecedor com o mesmo CNPJ do emitente já vem escolhido.
+Antes de publicar, rode `supabase/migracao-84-cnpj-fornecedores.sql` — sem a
+coluna, os fornecedores ficam presos na fila de Sincronização.
 
 ### 📦 Estoque
 O estoque não é digitado, é conta: **compras − vendas − perdas + acertos**, por fruta.
@@ -223,9 +437,16 @@ ele varia muito e é digitado em cada venda. Exige a
 [`migracao-27-empresa-produto.sql`](supabase/migracao-27-empresa-produto.sql).
 
 **Insumos de Produção.** Redinha, grampo e etiqueta (2,5 kg, 3 kg, 5 kg e 10 kg) —
-o que embala o sanquinho de laranja. Diferente da fruta, não tem compra/venda
-lançada para virar conta: o saldo de cada item é a **última contagem física**
-registrada. **Registrar Contagem** abre uma linha por item de uma vez, como se
+o que embala o sanquinho de laranja. O saldo de cada item é a **última contagem
+física** registrada **menos o que as vendas gastaram depois dela**: cada saco
+vendido (bonificação também; cancelado não) leva uma etiqueta do seu peso, 2
+grampos e a redinha — 1 m faz 3 sacos de 2,5 kg, e os sacos maiores gastam na
+proporção do peso. Conta a venda com data depois do dia da contagem; produto da
+CVC não entra. O cartão mostra o contado e o que as vendas descontaram, e a
+contagem nova acerta a diferença. Cada cartão mostra também o **uso médio por
+mês** (média dos últimos 3 meses fechados de vendas — o mês corrente fica fora;
+com menos histórico, a média é dos meses que houver) e **para quantos meses o
+saldo dá** nesse ritmo, em vermelho quando é menos de um. **Registrar Contagem** abre uma linha por item de uma vez, como se
 faz no depósito — só o que tiver quantidade entra no histórico. Cada item tem um
 **estoque mínimo** (editável no cartão, começa em 0 = sem alerta); abaixo dele o
 item fica em vermelho e soma no número da aba Estoque na barra lateral, além de
@@ -261,6 +482,13 @@ preenche o formulário; falta só escolher a categoria. Foto e print também sã
 os copia para `public/ocr` antes do `dev` e do `build`. Se a leitura errar, a tela
 mostra *Ver o texto que o app leu*. O arquivo fica num bucket privado e abre pelo link **Ver** na lista.
 Exige a [`migracao-54-comprovante-despesa.sql`](supabase/migracao-54-comprovante-despesa.sql).
+
+**PIX feito pelo computador.** No topo de Despesas, o quadro **Comprovante de PIX**
+recebe o PDF que o banco baixa: arraste o arquivo (ou clique e escolha). A tela de
+lançar abre com valor, data e favorecido já lidos; falta escolher a categoria e
+dizer **do que é a despesa** (obrigatório quando há comprovante). Vários PDFs de
+uma vez: o primeiro abre na hora e os outros vão para *Comprovantes recebidos*,
+para lançar um a um.
 
 **A categoria escolhe onde o lançamento cai.** *Fretes, Manutenção, Investimentos,
 Impostos* e *Outros* viram despesa. *Salários e diárias* grava um
@@ -320,6 +548,32 @@ litros, preço do litro e o **km atual do odômetro** — não a dupla KM INICIA
 KM FINAL da planilha. O **km rodado** sai sozinho, da diferença para o
 abastecimento anterior do mesmo veículo, e dele saem o **km/l** e o
 **custo por km**. Entra no DRE como despesa, junto de "Despesas".
+
+**Lançado pelo motorista**: no app do motorista, a aba **Abastecimento** deixa
+ele mesmo registrar, no posto, o veículo, quem dirigia, o km do painel, os
+litros, o valor pago e a **foto do cupom**. O lançamento cai direto aqui (com
+o cupom em *Ver* na coluna **Cupom** e a marca *app*). Chega **pendente**, no
+quadro *Lançados pelos motoristas — confirmar* (com contador no menu): sócio
+master ou assistente administrativo confere a foto e **confirma** (passa a
+contar no DRE, no km/l e na conta do posto), **edita** antes de confirmar ou
+**recusa** com um motivo, que o motorista vê no app. Exige a
+[`migracao-71-abastecimento-motorista.sql`](supabase/migracao-71-abastecimento-motorista.sql)
+e a [`migracao-72-confirmar-abastecimento.sql`](supabase/migracao-72-confirmar-abastecimento.sql).
+
+### 🏢 Inventário
+A lista de **tudo que a distribuidora tem**, igual ao inventário de máquinas
+do sistema da fazenda: caminhões e carros, câmara fria, balanças,
+empilhadeira e paleteiras, caixas plásticas e paletes, computadores,
+móveis… Cada bem tem marca, modelo, ano, placa/nº de série, **onde está**,
+data da compra, **quantidade** e **valor de cada** (200 caixas × R$ 35 =
+R$ 7.000). No topo, o **valor total dos bens**.
+
+**Próxima manutenção** (revisão do caminhão, manutenção da câmara fria,
+aferição da balança, recarga do extintor): faltando 15 dias aparece em
+amarelo; vencida, em vermelho e com o número no menu. Bem vendido ou
+descartado vira **Baixado** — sai da soma, mas fica na lista. Filtros por
+situação e categoria, busca e botão **Planilha** (Excel). Exige a
+[`migracao-84-inventario-bens.sql`](supabase/migracao-84-inventario-bens.sql).
 
 ### 🧑‍🌾 Folha de Pagamento
 As abas DIARISTAS e FUNCIONARIOS FIXOS da planilha, por nome — não mais uma
@@ -591,6 +845,8 @@ anterior cria.
 | 13 | [`importacao-fiscal-produtos.sql`](supabase/importacao-fiscal-produtos.sql) | NCM, unidade do Omie e CFOP (5.101, produção própria) dos 7 produtos. Gerado pelo script; reimportar nunca sobrescreve o que já foi preenchido. |
 | 6-60 | [`migracao-60-acoes-horario.sql`](supabase/migracao-60-acoes-horario.sql) | Colunas `hora` e `duracao_min` em `acoes_promotor`: horário e duração da degustação/ação; o app do promotor avisa 30 min antes e na hora. Depois da 58. |
 | 6-61 | [`migracao-61-aviso-acao-celular.sql`](supabase/migracao-61-aviso-acao-celular.sql) | Aviso da ação no celular do promotor **com o app fechado**: pg_cron a cada minuto manda, pelo ntfy, o aviso 30 min antes e na hora. Cada promotor tem um tópico próprio (Minha Rota → Configurar avisos). Depois da 55, 58 e 60. |
+| 6-71 | [`migracao-71-abastecimento-motorista.sql`](supabase/migracao-71-abastecimento-motorista.sql) | O motorista lança o próprio abastecimento (aba **Abastecimento**): colunas `cupom_path`, `cupom_nome` e `lancado_por` em `abastecimentos`, funções `opcoes_abastecimento()`, `registrar_abastecimento(...)` e `meus_abastecimentos(dias)`, e policies para ele subir e ler só a própria pasta `abastecimentos/<conta>/` no bucket dos comprovantes. Depois da 19, da 54 e da 57. |
+| 6-72 | [`migracao-72-confirmar-abastecimento.sql`](supabase/migracao-72-confirmar-abastecimento.sql) | Confirmação do abastecimento lançado pelo motorista: colunas `confirmacao` (pendente/confirmado/recusado), `confirmado_em`, `confirmado_por` e `recusa_motivo` em `abastecimentos`; o que o motorista lança chega pendente e só conta depois de confirmado na aba Combustível. Recria `registrar_abastecimento`, `meus_abastecimentos` e `opcoes_abastecimento`. Depois da 71. |
 
 > ⚠️ **O SQL vai antes do deploy.** O app lê e escreve todas as tabelas em toda
 > sincronização; se uma delas ainda não existir na nuvem, a sincronização
@@ -769,6 +1025,15 @@ a chamada — `{ path, method, body }` via `POST`, ou `?path=...` via `GET`
 > `vercel dev`) com `SPEDY_API_KEY`/`SPEDY_BASE_URL` num `.env.local` — ele
 > não vai para o Git.
 
+**IBS e CBS (Reforma Tributária):** todo item sai com o grupo IBS/CBS —
+CST **200**, cClassTrib **200014** (hortícolas, frutas e ovos do Anexo XV da
+LC 214/2025, redução de 100%), enquadramento confirmado com o contador. Com a
+redução, o valor do IBS/CBS fica zerado e não muda o total da nota. Depois
+de autorizada, o app confere no XML se o grupo saiu; se não saiu, ou se a
+Spedy/SEFAZ recusar a nota por causa dele, a nota sai sem o grupo (o
+faturamento não para) e aparece um aviso com o motivo — mande esse aviso para
+quem cuida do sistema ajustar o formato.
+
 **O fluxo** (a partir da documentação oficial + uma NF-e real já emitida pela
 distribuidora, usada pra confirmar CST/CFOP/isenção — não é suposição):
 
@@ -820,6 +1085,48 @@ referência, e podem precisar de ajuste no primeiro teste no sandbox:
       nas configurações da empresa no painel do Spedy (deixe em
       "Homologação" até validar a emissão de ponta a ponta).
 
+## 📦 Remessa de caixas IFCO (CFOP 5.920)
+
+Em **Notas Fiscais → Remessas → Emitir remessa de caixas IFCO** o app emite
+a NF-e que acompanha as caixas IFCO (vasilhame retornável) que vão ao
+cliente:
+
+1. Escolha o **pedido** que foi em IFCO (cliente e quantidade de caixas já
+   vêm preenchidos) ou deixe "Remessa avulsa" e escolha o cliente.
+2. Confira a **quantidade de caixas** e informe o **valor de cada caixa**
+   (vai declarado na nota; o app lembra o último valor neste aparelho).
+3. **Emitir remessa** — a nota sai pela Spedy e aparece na lista com DANFE,
+   XML, Conferir e Cancelar, como as devoluções.
+
+Como a nota sai (`montarNotaRemessaIfco` em `src/lib/spedy.js`):
+- NF-e de saída, natureza **Remessa de vasilhame**, CFOP **5.920**
+  (**6.920** quando o cliente é de fora de Sergipe), sem cobrança
+  (pagamento "sem pagamento").
+- Um item: código `IFCO`, "Caixa plastica IFCO retornavel (vasilhame)",
+  NCM **3923.10.90**, unidade UN.
+- ICMS **CST 40** (isenta, Convênio ICMS 88/91), PIS/COFINS **CST 08**
+  (sem incidência), sem o grupo IBS/CBS. **Confirme com o contador** — se
+  ele indicar outra tributação, NCM ou um cClassTrib, é só trocar as
+  constantes `IFCO_*` no mesmo arquivo.
+- Quando sai de um pedido, as informações complementares citam o número do
+  pedido e da NF-e de venda.
+
+A remessa **não é venda**: não mexe em faturamento, estoque, cobrança nem
+DRE. Entra nos arquivos fiscais (SPED/Sintegra) do mês, como as outras
+notas emitidas. Antes de publicar, rode `supabase/migracao-75-remessas-ifco.sql`
+— sem a tabela `remessas`, as remessas ficam presas na fila de
+Sincronização.
+
+## 🍽️ Categorias de despesa: Alimentação e Custos fixos
+
+A aba **Despesas** ganhou duas categorias: **Alimentação** (almoço, lanche,
+água mineral…) e **Custos fixos** (aluguel do galpão/CD e outras contas que
+se repetem todo mês). Antes de publicar, rode
+`supabase/migracao-76-categorias-alimentacao-custos-fixos.sql` — sem ela o
+banco recusa as despesas dessas categorias e elas ficam presas na fila de
+Sincronização. Lançamentos antigos em "Outros" podem ser movidos editando
+cada um.
+
 ## 🗂️ Arquivos fiscais (SPED e Sintegra)
 
 **Notas Fiscais → Arquivos fiscais** gera, para o mês escolhido, os arquivos que o
@@ -830,7 +1137,7 @@ operação não realizada — fica de fora). Cancelada entra como cancelada.
 
 | Arquivo | O que leva |
 |---|---|
-| **SPED Fiscal** (EFD ICMS/IPI) | Arquivo *auxiliar*: blocos 0 (0000, 0005, 0150, 0190, 0200), C (C100, C170, C190) e 9 |
+| **SPED Fiscal** (EFD ICMS/IPI) | Arquivo *auxiliar*: blocos 0 (0000, 0005, 0150, 0190, 0200, 0450), C (C100, C110/C113 — a nota de venda referenciada na devolução —, C170, C190), 1 e 9 |
 | **SPED Contribuições** (EFD PIS/COFINS) | Arquivo *auxiliar*: blocos 0 (0000, 0140, 0150, 0190, 0200), C (C010, C100, C170) e 9. Saídas e devoluções; compras só se marcar a opção |
 | **Sintegra** | Registros 10, 11, 50, 54, 75 e 90, linhas de 126 posições |
 
@@ -845,7 +1152,7 @@ tratamento do PIS/COFINS de entrada e devolução.
 
 Redes como o Atakarejo cobram da distribuidora **caixas IFCO, taxa de CD e
 taxa de antecipação**. No cadastro da **rede** (e, se preciso, da **loja**),
-em *Taxas e custos deste cliente*, adicione cada taxa: o **tipo** (IFCO, CD,
+em *Taxas e custos deste cliente*, adicione cada taxa: o **tipo** (CD,
 antecipação ou *outra* com nome livre) e como cobra — **% da venda** ou **R$
 por pedido**.
 
@@ -859,14 +1166,32 @@ por pedido**.
   fruta ou produto. Contam no dia do pedido.
 - Vale só daqui para a frente do cadastro: o app calcula na hora, então
   cadastrar a taxa também recalcula os pedidos antigos do cliente.
-- **Caixas IFCO:** cadastre a taxa como **R$ por caixa IFCO**. Nos clientes que têm
-  essa taxa, o pedido (Vendas → Nova venda) mostra o campo *Caixas IFCO neste
-  pedido* — digite a quantidade; deixe vazio ou 0 quando a fruta não foi em
-  IFCO. A taxa do pedido é valor × caixas. Exige a
+- **Caixas IFCO:** no cadastro da rede (ou da loja), no quadro *Caixas IFCO*,
+  marque **Usa caixas IFCO? → Sim** e preencha o **custo por caixa IFCO**. A loja
+  pode seguir a rede (*Igual à rede*), ter outro custo (*Sim*) ou não usar (*Não*).
+  Nos clientes que usam IFCO, o pedido (Vendas → Nova venda) mostra
+  **Pedido em caixas IFCO** — marque quando a fruta foi em IFCO e informe
+  **quantas caixas**. O app mostra o custo (caixas × custo) e o valor **a
+  receber** já abatido; a NF-e sai com o valor cheio e o pedido entra no
+  Fechamento CDs. Exige a
   [`migracao-63-caixas-ifco-pedido.sql`](supabase/migracao-63-caixas-ifco-pedido.sql).
   **Pedido que já tem NF-e** continua travado nos itens e preços, mas as caixas
   IFCO se lançam ou corrigem a qualquer hora: toque na linha do pedido (abre o
   detalhe), ajuste *Caixas IFCO* e **Salvar** — a nota não muda.
+- **Fechamento CDs (toda segunda):** redes que não recebem boleto — o pedido
+  entra «à vista», mas o acerto é semanal no CD. Marque **Fechamento semanal
+  (CD)** no cadastro da rede. A aba **Fechamento CDs** abre na semana anterior
+  (segunda a domingo) com os pedidos dessas redes — e todo pedido em caixas
+  IFCO, de qualquer rede — **por carrada** (mesmo veículo, mesmo dia e mesma
+  viagem do romaneio; sem romaneio, o pedido é a carrada). Para cada pedido:
+  vendido, custo IFCO, **esperado** (vendido − IFCO) e o **recebido real**, que
+  se digita ali (ou *= esperado* quando bateu) — lançar o recebido deixa o
+  pedido **pago**; *desfazer* volta para pendente. A **diferença** é o desconto
+  que a rede tirou — por pedido, por carrada e na semana. O número na barra
+  lateral conta os pedidos das últimas 4 semanas fechadas ainda sem conferir.
+  Exige a [`migracao-70-fechamento-cds.sql`](supabase/migracao-70-fechamento-cds.sql)
+  (`redes.fechamento_semanal`, `vendas.recebido_fechamento` e
+  `vendas.fechamento_conferido_em`) antes de publicar.
 
 Exige a [`migracao-62-taxas-clientes.sql`](supabase/migracao-62-taxas-clientes.sql)
 (colunas `taxas` em `redes` e `lojas`) antes de publicar o app.
@@ -911,6 +1236,19 @@ isso passava pela Spedy, mas o recurso "notas recebidas" não estava no plano.)
   **compra**. Por padrão a nota **não** entra em **Compras** (a compra já foi
   lançada à mão, então não duplica estoque nem custo); se precisar, marque
   "Lançar também em Compras" (fruta, peso e valor pré-preenchidos pelos itens).
+- **Conferência dos itens**: no Dar entrada (ou depois, no botão **Conferir
+  itens** da nota, e no filtro *Itens a conferir*), cada item do fornecedor
+  mostra código, NCM, CFOP e CST dele e pede o que vale para nós: o
+  **produto do cadastro**, o **CFOP de entrada** e o **CST do ICMS**. O app
+  sugere: o produto já ligado àquele código do mesmo fornecedor numa nota
+  anterior (ou pelo nome); o CFOP 1102/2102 para compra para revenda (5101,
+  5102…), 1403 para venda com ST (5401/5405), e nos demais só troca o 1º
+  dígito (5202 → 1202). Avisa NCM diferente do cadastro. Depois de
+  **Confirmar conferência**, o SPED Fiscal, o SPED Contribuições e o Sintegra
+  usam o código/descrição/NCM do produto do cadastro, o CFOP e o CST
+  escolhidos; sem conferência, continua o automático (código do fornecedor e
+  CFOP com o 1º dígito trocado). Fica no `itens` (jsonb) da nota — não precisa
+  de migração.
 - **Recusar** manifesta *Operação não realizada* ou *Desconhecimento* (com
   justificativa de 15 a 255 caracteres) — para nota que não é nossa ou
   mercadoria recusada.
@@ -992,3 +1330,85 @@ Desenvolvido para uso interno da **Distribuidora Carvalho Cruz**.
 Aracaju — Sergipe — Brasil 🇧🇷
 
 *Iniciado em setembro de 2026 · Desenvolvido com assistência do Claude (Anthropic)*
+
+## Programação de pagamentos
+
+Aba **Programação de pagamentos** (sócio master e assistente): as contas a
+pagar por data de vencimento, igual à do sistema da fazenda.
+
+- **Ler boleto**: câmera, foto do código de barras ou a linha digitável
+  digitada/colada. O código preenche valor, vencimento e banco; a empresa
+  (quem recebe) é digitada. Boleto repetido é avisado e não entra duas vezes.
+- **Boletos em PDF**: um ou vários PDFs (ou o `.zip` do WhatsApp) de uma vez,
+  com uma lista para conferir antes de lançar. O PDF fica guardado junto do
+  pagamento.
+- **Ver boleto**: o botão "Boleto" na lista (e "Ver o boleto" ao abrir o
+  pagamento) mostra o PDF na tela. Ao abrir um pagamento dá para anexar ou
+  trocar o PDF/foto do boleto.
+- **Outro pagamento**: PIX, transferência, cartão, dinheiro, cheque.
+- **Calendário** do mês com o que vence em cada dia, e a lista de todos.
+- **Pagar**: marca como pago e, se quiser, já lança em Despesas.
+
+A conta programada **não entra no DRE**; só a despesa lançada ao pagar entra.
+O número no menu são as contas vencidas ou que vencem hoje. Antes de
+publicar, rode `supabase/migracao-78-programacao-pagamentos.sql` — sem a
+tabela `boletos`, os pagamentos ficam presos na fila de Sincronização.
+Para guardar o PDF do boleto, rode também
+`supabase/migracao-81-pdf-do-boleto.sql` (sem ela o pagamento é gravado,
+só o arquivo não).
+
+**Sininho de avisos** (botão "Avisos" no alto da tela): escolhe como chegam
+no celular, pelo ntfy, os avisos de pagamento. Dá para cadastrar **quantos
+avisos de contas a vencer quiser** (botão "Novo aviso"), cada um com nome,
+dias da semana, hora, quais contas entram (do dia, de amanhã, dos próximos
+dias…), se lembra as já vencidas, o som (silencioso, normal, alto, urgente)
+e o tópico do ntfy. Cada aviso pode ser alterado, testado, desligado ou
+apagado. O que vence num dia sem aviso vem no aviso do dia anterior. O aviso
+de pagamento novo tem o seu próprio liga/desliga, som e tópico. Vale para
+todos os celulares inscritos. Precisa de
+`supabase/migracao-82-sininho-avisos-pagamentos.sql` (depois da 80) e de
+`supabase/migracao-83-varios-avisos-pagamentos.sql`.
+
+## Conciliação bancária
+
+Fica na aba **Relatórios e conciliação** (sócio master e assistente), na
+parte **Conciliação bancária** — ao lado dos Relatórios, com o número da NF
+dos pedidos nos dois. O link antigo `?aba=conciliacao` abre direto nela. É o
+extrato do banco contra o que está lançado no app, para ver se está batendo.
+
+- **Enviar o extrato** do mês: **OFX** é o melhor (no internet banking:
+  Extrato → Exportar → OFX/Money); CSV, Excel e PDF também são lidos (o PDF
+  depende de como o banco desenha). Dá para enviar mais de um arquivo (várias
+  contas) — movimento repetido não entra duas vezes.
+- **Período**: escolha *De* e *Até* (ou *Mês do extrato*, *Mês passado*,
+  *Este mês*, *Extrato inteiro*). Ao enviar, o período vai sozinho para o
+  mês do extrato.
+- **Como casa**: tira do histórico o **CNPJ/CPF** e o nome de quem pagou ou
+  recebeu. **Entradas** vão contra as **vendas** (CNPJ da ficha da loja ou da
+  rede; vale a mesma raiz de CNPJ, outra filial), pelo valor e pelo vencimento
+  — e acha a rede que paga **vários pedidos num PIX só**. **Saídas** vão contra
+  a Programação de pagamentos, Despesas, Folha, Compras de fruta e
+  Combustível (o CNPJ do fornecedor vem das notas recebidas).
+- **Situação de cada movimento**: *Conciliado* · *Provável* (mesmo valor e
+  data perto, sem CNPJ/nome — confirme) · *Divergente* (mesmo cliente ou
+  fornecedor, valor diferente: mostra a diferença) · *Sem lançamento* ·
+  *Ignorado* (tarifa, transferência entre contas…).
+- **Resolver**: *Confirmar*, *Aceitar diferença*, *Vincular/Trocar* (escolhe
+  um ou vários lançamentos, com a soma ao lado), *Lançar despesa* (para saída
+  que não está no app) e *Ignorar*.
+- **Dar baixa**: marca como recebidas as vendas e como pagos os boletos que
+  bateram com o extrato — um a um ou todos de uma vez.
+- **No app, sem movimento no extrato**: venda não recebida, venda marcada como
+  paga que não caiu, despesa paga em dinheiro, boleto que não saiu da conta.
+- **Número da NF** de cada pedido na tela e nos relatórios, para conferir
+  com o relatório do banco (pedido de nota semanal mostra a NF da semana;
+  sem nota emitida, "sem NF").
+- **Excel** com três abas: *Extrato x sistema* (com as NFs de cada crédito),
+  *Pedidos e NFs* (uma linha por pedido: NF, pedido, cliente, vencimento,
+  valor do pedido, data e valor no banco, situação) e *No app sem extrato*.
+- **PDF das NFs**: a lista *Pedidos e NFs* pronta para imprimir e conferir.
+
+Não precisa de migração: o extrato e os vínculos feitos à mão ficam guardados
+no aparelho; baixas e despesas lançadas vão pela sincronização de sempre.
+Regras em [`src/lib/conciliacao.js`](src/lib/conciliacao.js) (testes em
+`conciliacao.test.mjs`).

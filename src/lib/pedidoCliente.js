@@ -171,16 +171,50 @@ export function lembrarNome(nome) {
 
 // ─── Contas da página pública ───────────────────────────────────────────────
 
-export const unidadeDe = (p, qty = 2) => (p.unidadeVenda === "saco" ? (qty === 1 ? "saco" : "sacos") : "kg");
+/** Peso médio de uma unidade quando o cadastro não tem — o mesmo do banco (migracao-74). */
+const PESO_UNIDADE_PADRAO = 0.2;
 
-/** `{ produtoId: "10" }` → só o que tem quantidade, com o produto junto. */
-export function itensEscolhidos(produtos, qtds = {}) {
+/** Kg de uma caixa do produto: sacos por caixa × saco, ou o peso da caixa da fruta. 0 = sem peso. */
+const kgDaCaixa = (p) => (p.unidadeVenda === "saco" && Number(p.sacosPorCaixa) > 0
+  ? Number(p.sacosPorCaixa) * Number(p.kgPorUnidade || 1)
+  : Number(p.kgPorCaixa) || 0);
+
+/** Kg de 1 unidade pedida — `unidade` vazia é a do cadastro. */
+export function kgDaUnidade(p, unidade = p.unidadeVenda) {
+  if (unidade === "kg") return 1;
+  if (unidade === "cx") return kgDaCaixa(p);
+  if (unidade === "un" && p.unidadeVenda !== "saco") return Number(p.pesoMedioUnidade) || PESO_UNIDADE_PADRAO;
+  return Number(p.kgPorUnidade || 1);
+}
+
+/** As unidades em que o link geral deixa pedir o produto; a do cadastro vem primeiro. */
+export function unidadesDoProduto(p) {
+  const lista = p.unidadeVenda === "saco" ? ["saco", "kg"] : ["kg", "un"];
+  if (kgDaCaixa(p) > 0) lista.push("cx");
+  return lista;
+}
+
+export const NOMES_UNIDADE = { kg: "Quilo (kg)", saco: "Saco", cx: "Caixa", un: "Unidade" };
+
+/** "kg", "saco(s)", "cx" ou "unid." — `unidade` vazia é a do cadastro. */
+export function unidadeDe(p, qty = 2, unidade = p.unidadeVenda) {
+  if (unidade === "cx") return "cx";
+  if (unidade === "un" && p.unidadeVenda !== "saco") return "unid.";
+  if (unidade === "kg") return "kg";
+  return qty === 1 ? "saco" : "sacos";
+}
+
+/** `{ produtoId: "10" }` → só o que tem quantidade, com o produto e a unidade pedida junto. */
+export function itensEscolhidos(produtos, qtds = {}, unidades = {}) {
   return produtos
-    .map((p) => ({ p, qty: Number(qtds[p.id]) || 0 }))
+    .map((p) => ({ p, qty: Number(qtds[p.id]) || 0, unidade: unidades[p.id] || p.unidadeVenda }))
     .filter((x) => x.qty > 0);
 }
 
-export const kgDosItens = (itens) => itens.reduce((s, x) => s + x.qty * Number(x.p.kgPorUnidade || 1), 0);
+/** "4,50" ou "4.50" → 4.5; vazio ou inválido → 0. */
+export const numeroDigitado = (v) => Number(String(v ?? "").trim().replace(",", ".")) || 0;
+
+export const kgDosItens = (itens) => itens.reduce((s, x) => s + x.qty * kgDaUnidade(x.p, x.unidade), 0);
 
 /** O último pedido com o produto junto — só o que ainda está à venda. */
 export function itensDoUltimo(ultimo, produtos) {

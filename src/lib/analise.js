@@ -365,6 +365,42 @@ export function agruparItens(itens, chaveDe, custos) {
 // ─── DRE de qualquer recorte ─────────────────────────────────────────────────
 
 /**
+ * A categoria de cada saída para escolher o que entra no resultado: a da despesa, e
+ * Combustível, Funcionários ou Diaristas para abastecimento e folha.
+ */
+export function categoriaDaSaida(lista, d) {
+  if (lista === "abastecimentos") return "Combustível";
+  if (lista === "pagamentos") return d.funcionarioTipo === "Diarista" ? "Diaristas" : "Funcionários";
+  // O diesel importado da planilha ficou em despesas como «Combustíveis»:
+  // é o mesmo gasto da aba Combustível, então liga e desliga junto.
+  if (d.categoria === "Combustíveis") return "Combustível";
+  return d.categoria || "Outros";
+}
+
+/** As categorias de saída que existem nos dados, para escolher quais entram no resultado. */
+export function categoriasDeSaida(dados, fixas = []) {
+  const vistas = new Set(fixas);
+  for (const d of dados.despesas ?? []) vistas.add(categoriaDaSaida("despesas", d));
+  if ((dados.abastecimentos ?? []).length) vistas.add("Combustível");
+  for (const p of dados.pagamentos ?? []) vistas.add(categoriaDaSaida("pagamentos", p));
+  return [...vistas];
+}
+
+/**
+ * Despesas, combustível e folha que entram no resultado — tirando as
+ * categorias que o usuário deixou de fora (Investimentos, por exemplo, que
+ * é dinheiro posto no negócio e não custo de rodar a distribuidora).
+ */
+export function saidasDoResultado(dados, fora = []) {
+  const excluir = new Set(fora ?? []);
+  const saidas = [];
+  for (const lista of ["despesas", "abastecimentos", "pagamentos"]) {
+    for (const d of dados[lista] ?? []) if (!excluir.has(categoriaDaSaida(lista, d))) saidas.push(d);
+  }
+  return saidas;
+}
+
+/**
  * O DRE (receita − despesas − mercadoria) de um intervalo, agrupado por dia,
  * semana, mês ou ano. É a conta de dreMensal com a régua de tempo solta.
  *
@@ -405,10 +441,8 @@ export function dreDoRecorte(dados, f, intervalo, agrupar = "mes") {
   }
 
   if (!semDespesas && (!f.empresa || f.empresa === EMPRESA_PADRAO)) {
-    for (const lista of [dados.despesas, dados.abastecimentos, dados.pagamentos]) {
-      for (const d of lista ?? []) {
-        if (noIntervalo(d.data, intervalo)) linha(chaveGrupo(d.data, agrupar)).despesas += Number(d.valor) || 0;
-      }
+    for (const d of saidasDoResultado(dados, f.despesasFora)) {
+      if (noIntervalo(d.data, intervalo)) linha(chaveGrupo(d.data, agrupar)).despesas += Number(d.valor) || 0;
     }
   }
 
@@ -436,8 +470,8 @@ export function dreDoRecorte(dados, f, intervalo, agrupar = "mes") {
   // vendido carrega a mesma parte do custo de rodar a distribuidora.
   let despesasOperacao = 0;
   if (!f.empresa || f.empresa === EMPRESA_PADRAO) {
-    for (const lista of [dados.despesas, dados.abastecimentos, dados.pagamentos]) {
-      for (const d of lista ?? []) if (noIntervalo(d.data, intervalo)) despesasOperacao += Number(d.valor) || 0;
+    for (const d of saidasDoResultado(dados, f.despesasFora)) {
+      if (noIntervalo(d.data, intervalo)) despesasOperacao += Number(d.valor) || 0;
     }
   }
   const kgOperacao = filtrarItens(itensVendidos(dados), { empresa: EMPRESA_PADRAO }, intervalo)

@@ -194,7 +194,10 @@ function lerXml(texto) {
     referenciadas: [...doc.getElementsByTagNameNS("*", "refNFe")].map((e) => e.textContent.trim()),
     itens: [...doc.getElementsByTagNameNS("*", "det")].map((det) => {
       const prod = det.getElementsByTagNameNS("*", "prod")[0];
+      // O grupo do ICMS (ICMS00, ICMS40, ICMSSN102…) é o primeiro filho de <ICMS>.
+      const icms = det.getElementsByTagNameNS("*", "ICMS")[0]?.firstElementChild;
       return {
+        numero: Number(det.getAttribute("nItem")) || 0,
         codigo: tag(prod, "cProd"),
         descricao: tag(prod, "xProd"),
         ncm: tag(prod, "NCM"),
@@ -203,6 +206,10 @@ function lerXml(texto) {
         quantidade: Number(tag(prod, "qCom")) || 0,
         valorUnitario: Number(tag(prod, "vUnCom")) || 0,
         total: Number(tag(prod, "vProd")) || 0,
+        origem: tag(icms, "orig"),
+        cst: tag(icms, "CST"),
+        csosn: tag(icms, "CSOSN"),
+        aliquotaIcms: Number(tag(icms, "pICMS")) || 0,
       };
     }),
     totais: {
@@ -282,4 +289,13 @@ export async function abrirEspelhoRecebida(chave) {
   // Baixa em vez de abrir numa aba: depois dos awaits o navegador trataria
   // a aba nova como pop-up e bloquearia.
   doc.save(`Espelho-NFe-${soDigitos(n.emitente.cnpj)}-${n.numero}.pdf`);
+}
+
+/**
+ * XML do cancelamento (procEventoNFe) de uma nota que a empresa emitiu,
+ * buscado na SEFAZ pela chave — a Spedy não entrega esse arquivo.
+ */
+export async function obterXmlCancelamento(chave) {
+  const { xml } = await chamarServidor("xml-cancelamento", { chave: soDigitos(chave) });
+  return xml;
 }

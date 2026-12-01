@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Aviso, Caixa, CampoNome, CampoObservacao, Enviado, ListaProdutos, Pagina, ResumoItens, UltimoPedido } from "../components/PedidoPartes";
 import PedidoVoz from "../components/PedidoVoz";
 import { Btn, Icon } from "../components/ui";
-import { abrirPedidoGeral, enviarPedidoGeral, itensDoUltimo, itensEscolhidos, kgDosItens, lembrarNome, limparNome, nomeLembrado, nomeValido } from "../lib/pedidoCliente";
+import { abrirPedidoGeral, enviarPedidoGeral, itensDoUltimo, numeroDigitado, itensEscolhidos, kgDosItens, lembrarNome, limparNome, nomeLembrado, nomeValido } from "../lib/pedidoCliente";
 import { supabaseConfigurado } from "../lib/supabase";
 import { COLORS, kg } from "../lib/tema";
 
@@ -20,6 +20,8 @@ export default function PedidoGeral({ token }) {
   const [erroAbrir, setErroAbrir] = useState(supabaseConfigurado ? null : "O pedido pelo link não está disponível neste endereço.");
   const [busca, setBusca] = useState("");
   const [qtds, setQtds] = useState({}); // { lojaId: { produtoId: "10" } }
+  const [unidades, setUnidades] = useState({}); // { lojaId: { produtoId: "cx" } } — vazio = a do cadastro
+  const [precos, setPrecos] = useState({}); // { lojaId: { produtoId: "4,50" } } — digitado, não vem do último pedido
   const [obs, setObs] = useState({}); // { lojaId: "texto" }
   const [repetidas, setRepetidas] = useState({}); // { lojaId: true }
   const [aberta, setAberta] = useState(null); // a loja com os produtos à mostra
@@ -54,11 +56,11 @@ export default function PedidoGeral({ token }) {
       lojas: r.lojas.map((l) => {
         const prioritarios = Array.isArray(l.produtoIds) ? produtos.filter((p) => l.produtoIds.includes(p.id)) : [];
         const outros = Array.isArray(l.produtoIds) ? produtos.filter((p) => !l.produtoIds.includes(p.id)) : produtos;
-        const itens = itensEscolhidos(produtos, qtds[l.id]);
+        const itens = itensEscolhidos(produtos, qtds[l.id], unidades[l.id]);
         return { loja: l, produtos, prioritarios, outros, itens, kg: kgDosItens(itens) };
       }),
     }));
-  }, [info, qtds]);
+  }, [info, qtds, unidades]);
 
   // A voz também entende qualquer produto em qualquer loja.
   const redesVoz = useMemo(
@@ -88,6 +90,18 @@ export default function PedidoGeral({ token }) {
     setErroEnvio(null);
   };
 
+  const mudarPreco = (lojaId, produtoId, v) => {
+    setPrecos((q) => ({ ...q, [lojaId]: { ...q[lojaId], [produtoId]: v } }));
+    setErroEnvio(null);
+  };
+  // Trocar a unidade apaga o preço: o digitado era por outra unidade.
+  const mudarUnidade = (lojaId, produtoId, v) => {
+    setUnidades((q) => ({ ...q, [lojaId]: { ...q[lojaId], [produtoId]: v } }));
+    setPrecos((q) => ({ ...q, [lojaId]: { ...q[lojaId], [produtoId]: "" } }));
+    setErroEnvio(null);
+  };
+  const precoDe = (lojaId, produtoId) => numeroDigitado(precos[lojaId]?.[produtoId]);
+
   // O microfone entendeu a rede, a loja e os produtos: abre a loja certa, já
   // preenchida, e rola até ela — quem confirma e envia continua sendo a pessoa.
   const aoEntenderPorVoz = (r) => {
@@ -95,6 +109,8 @@ export default function PedidoGeral({ token }) {
     setBuscaProduto("");
     setAberta(r.loja.id);
     r.itens.forEach((i) => mudarQtd(r.loja.id, i.produtoId, String(i.qty)));
+    // A voz fala na unidade do cadastro.
+    setUnidades((u) => ({ ...u, [r.loja.id]: { ...u[r.loja.id], ...Object.fromEntries(r.itens.map((i) => [i.produtoId, ""])) } }));
     requestAnimationFrame(() => {
       document.getElementById(`loja-${r.loja.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
@@ -102,6 +118,7 @@ export default function PedidoGeral({ token }) {
 
   const repetir = (loja, itens) => {
     setQtds((q) => ({ ...q, [loja.id]: Object.fromEntries(itens.map((i) => [i.produtoId, String(i.qty)])) }));
+    setUnidades((u) => ({ ...u, [loja.id]: {} })); // o último pedido vem na unidade do cadastro
     setRepetidas((r) => ({ ...r, [loja.id]: true }));
     setErroEnvio(null);
   };
@@ -119,12 +136,24 @@ export default function PedidoGeral({ token }) {
       setErroEnvio("Coloque a quantidade de pelo menos um produto em uma loja.");
       return;
     }
+    const semPreco = comPedido.find((x) => x.itens.some((i) => !(precoDe(x.loja.id, i.p.id) > 0)));
+    if (semPreco) {
+      const item = semPreco.itens.find((i) => !(precoDe(semPreco.loja.id, i.p.id) > 0));
+      setErroEnvio(`Informe o preço de ${item.p.nome} na loja ${semPreco.loja.nome}.`);
+      setAberta(semPreco.loja.id);
+      setBusca("");
+      setBuscaProduto("");
+      requestAnimationFrame(() => {
+        document.getElementById(`loja-${semPreco.loja.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      return;
+    }
     setEnviando(true);
     setErroEnvio(null);
     try {
       const r = await enviarPedidoGeral(token, comPedido.map((x) => ({
         lojaId: x.loja.id,
-        itens: x.itens.map((i) => ({ produtoId: i.p.id, qty: i.qty })),
+        itens: x.itens.map((i) => ({ produtoId: i.p.id, qty: i.qty, unidade: i.unidade, precoUnitario: precoDe(x.loja.id, i.p.id) })),
         observacao: (obs[x.loja.id] ?? "").trim() || null,
       })), limparNome(nome));
       const numeros = new Map(r.map((f) => [f.lojaId, f.numero]));
@@ -141,6 +170,8 @@ export default function PedidoGeral({ token }) {
   const novoPedido = () => {
     setEnviados(null);
     setQtds({});
+    setPrecos({});
+    setUnidades({});
     setObs({});
     setRepetidas({});
     setAberta(null);
@@ -187,7 +218,7 @@ export default function PedidoGeral({ token }) {
             <div style={{ fontSize: 12, color: COLORS.cinza, textTransform: "uppercase", letterSpacing: 0.5 }}>Pedido para</div>
             <div style={{ fontSize: 19, fontWeight: 700, color: COLORS.cinzaEscuro, marginTop: 2 }}>Todas as redes e lojas</div>
             <div style={{ fontSize: 13, color: COLORS.cinza, marginTop: 6, lineHeight: 1.45 }}>
-              Busque a rede ou a loja, toque para abrir e coloque as quantidades — todas as frutas estão liberadas para todas as lojas, e dá para buscar a fruta. Dá para pedir para várias lojas — de redes diferentes — de uma vez.
+              Busque a rede ou a loja, toque para abrir e coloque as quantidades e o preço de cada produto — todas as frutas estão liberadas para todas as lojas, e dá para buscar a fruta. Dá para pedir para várias lojas — de redes diferentes — de uma vez.
             </div>
           </Caixa>
 
@@ -262,7 +293,9 @@ export default function PedidoGeral({ token }) {
                                 <div style={{ fontSize: 12, fontWeight: 700, color: COLORS.verde, textTransform: "uppercase", letterSpacing: 0.4, marginTop: 8 }}>Da CVC</div>
                               )}
                               <ListaProdutos produtos={prioFiltrados} qtds={qtds[loja.id] ?? {}} rotuloExtra={` — ${loja.nome}`}
-                                aoMudar={(id, v) => mudarQtd(loja.id, id, v)} />
+                                aoMudar={(id, v) => mudarQtd(loja.id, id, v)}
+                                precos={precos[loja.id] ?? {}} aoMudarPreco={(id, v) => mudarPreco(loja.id, id, v)}
+                                unidades={unidades[loja.id] ?? {}} aoMudarUnidade={(id, v) => mudarUnidade(loja.id, id, v)} />
                             </>
                           )}
                           {outrosFiltrados.length > 0 && (
@@ -271,7 +304,9 @@ export default function PedidoGeral({ token }) {
                                 <div style={{ fontSize: 12, fontWeight: 700, color: COLORS.cinza, textTransform: "uppercase", letterSpacing: 0.4, marginTop: 14 }}>Outros produtos</div>
                               )}
                               <ListaProdutos produtos={outrosFiltrados} qtds={qtds[loja.id] ?? {}} rotuloExtra={` — ${loja.nome}`}
-                                aoMudar={(id, v) => mudarQtd(loja.id, id, v)} />
+                                aoMudar={(id, v) => mudarQtd(loja.id, id, v)}
+                                precos={precos[loja.id] ?? {}} aoMudarPreco={(id, v) => mudarPreco(loja.id, id, v)}
+                                unidades={unidades[loja.id] ?? {}} aoMudarUnidade={(id, v) => mudarUnidade(loja.id, id, v)} />
                             </>
                           )}
                           {prioFiltrados.length === 0 && outrosFiltrados.length === 0 && (

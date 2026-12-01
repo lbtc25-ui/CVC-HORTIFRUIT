@@ -36,6 +36,9 @@ const ROTULOS = {
   precos_produtos: "Preços",
   metas: "Metas",
   nfe_arquivadas: "NF-e de pedidos apagados",
+  remessas: "Remessas de caixas IFCO",
+  boletos: "Programação de pagamentos",
+  bens: "Inventário de bens",
 };
 
 const dataHora = (iso) =>

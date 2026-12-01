@@ -32,7 +32,7 @@ export const ORDEM_ENVIO = [
   "redes", "lojas", "fornecedores", "produtos", "veiculos", "funcionarios",
   "vendas", "nfe_arquivadas", "compras", "perdas", "despesas", "acertos",
   "abastecimentos", "pagamentos", "notas_entrada",
-  "insumos_itens", "contagens_insumos", "precos_produtos", "metas", "sinalizacoes_clientes",
+  "insumos_itens", "contagens_insumos", "precos_produtos", "metas", "sinalizacoes_clientes", "remessas", "boletos", "bens",
 ];
 
 // ─── 1. Baixar ──────────────────────────────────────────────────────────────

@@ -7,7 +7,7 @@
  * Regra fixa pelo nome da rede por enquanto: se amanhã outra rede pedir o
  * mesmo, isto vira um campo na ficha da rede em vez de mexer em código.
  */
-import { formatarData, vencimentoDe } from "./datas";
+import { formatarData, vencimentoDe } from "./datas.js";
 
 const REDES_NOTA_SEMANAL = ["PRIMAVERA"];
 

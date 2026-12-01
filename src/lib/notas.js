@@ -93,7 +93,7 @@ export function efeitosDasDevolucoes(dados) {
     for (const i of n.itens ?? []) {
       const itemVenda = i.produtoId
         ? itensVenda.find((x) => x.produtoId === i.produtoId)
-        : itensVenda.find((x) => {
+        : (i.produtoProprioId && itensVenda.find((x) => x.produtoId === i.produtoProprioId)) || itensVenda.find((x) => {
             const nome = semAcento(produtoPorId.get(x.produtoId)?.nome);
             const desc = semAcento(i.descricao);
             return nome && desc && (desc.includes(nome) || nome.includes(desc));

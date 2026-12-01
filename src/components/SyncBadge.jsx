@@ -1,5 +1,9 @@
+import { useEffect, useState } from "react";
+
 import { COLORS } from "../lib/tema";
+import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import { useSyncStatus } from "../hooks/useSyncStatus";
+import { observarFilaPromotor } from "../lib/promotoresOffline";
 
 function descrever(status) {
   if (!status.configurado) return { cor: COLORS.cinza, texto: "Modo local", titulo: "Supabase não configurado — dados só neste aparelho" };
@@ -11,10 +15,30 @@ function descrever(status) {
   return { cor: COLORS.verdeClaro, texto: "Sincronizado", titulo: status.ultimaSync ? `Última sincronização: ${new Date(status.ultimaSync).toLocaleString("pt-BR")}` : "Tudo em dia" };
 }
 
+/**
+ * O promotor não usa a sincronização geral (ver useDados `ativo`): o que
+ * importa para ele é a fila de fotos e paradas de promotoresOffline.js.
+ */
+function descreverPromotor(online, fila) {
+  if (fila.falhas > 0) return { cor: COLORS.vermelho, texto: `${fila.falhas} com erro`, titulo: fila.erro || "Registros recusados pelo servidor" };
+  if (!online) return { cor: COLORS.laranjaEscuro, texto: fila.pendentes ? `Offline · ${fila.pendentes}` : "Offline", titulo: "Sem conexão. Fotos e paradas ficam guardadas no celular." };
+  if (fila.pendentes > 0) return { cor: COLORS.laranja, texto: fila.enviando ? "Enviando…" : `${fila.pendentes} na fila`, titulo: "Aguardando envio para a nuvem" };
+  return { cor: COLORS.verdeClaro, texto: "Sincronizado", titulo: "Tudo enviado" };
+}
+
+function useFilaPromotor() {
+  const [fila, setFila] = useState({ pendentes: 0, falhas: 0, enviando: false, erro: null });
+  useEffect(() => observarFilaPromotor(setFila), []);
+  return fila;
+}
+
 /** Indicador compacto de conexão/sincronização para o cabeçalho. */
-export default function SyncBadge({ onClick }) {
+export default function SyncBadge({ onClick, promotor = false }) {
   const status = useSyncStatus();
-  const { cor, texto, titulo } = descrever(status);
+  const online = useOnlineStatus();
+  const fila = useFilaPromotor();
+  const { cor, texto, titulo } = promotor ? descreverPromotor(online, fila) : descrever(status);
+  const animar = promotor ? fila.enviando : status.sincronizando;
 
   return (
     <button
@@ -31,7 +55,7 @@ export default function SyncBadge({ onClick }) {
       <span
         style={{
           width: 8, height: 8, borderRadius: "50%", background: cor, flexShrink: 0,
-          animation: status.sincronizando ? "cc-pulsar 1s ease-in-out infinite" : "none",
+          animation: animar ? "cc-pulsar 1s ease-in-out infinite" : "none",
         }}
       />
       {texto}

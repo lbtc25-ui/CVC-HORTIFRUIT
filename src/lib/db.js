@@ -37,7 +37,12 @@ const DB_NOME = "cvc-hortifruit";
 //      continua na aba Notas Fiscais (SPED Fiscal e XML para o contador).
 // v16: entra «sinalizacoes_clientes» — "me lembre", "ciente" e "parou de
 //      pedir" marcados nos alertas da aba Previsão de Pedidos.
-const DB_VERSAO = 16;
+// v17: entra «remessas» — NF-e de remessa das caixas IFCO (CFOP 5.920).
+// v18: entra «boletos» — a programação de pagamentos (boletos, PIX e outras
+//      contas a pagar, por data de vencimento).
+// v19: entra «bens» — o inventário de bens da empresa (caminhões, câmara
+//      fria, balanças, caixas, computadores…), como o da fazenda.
+const DB_VERSAO = 19;
 
 export const COLECOES = [
   "redes", "lojas", "fornecedores", "produtos",
@@ -47,7 +52,7 @@ export const COLECOES = [
   "vendas", "compras", "perdas", "despesas", "acertos",
   "veiculos", "abastecimentos", "funcionarios", "pagamentos",
   "notas_entrada", "insumos_itens", "contagens_insumos", "precos_produtos",
-  "metas", "sinalizacoes_clientes",
+  "metas", "sinalizacoes_clientes", "remessas", "boletos", "bens",
 ];
 
 // Stores de versões anteriores que não existem mais. São removidas no upgrade

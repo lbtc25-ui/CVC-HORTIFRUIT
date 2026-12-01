@@ -28,7 +28,7 @@ export const PAPEIS = {
   motorista: {
     valor: "motorista",
     label: "Motorista",
-    descricao: "Só as próprias entregas do romaneio: a ordem das paradas, o endereço no Maps e a câmera para ler o QR das notas. Não vê valores, clientes nem o resto do sistema.",
+    descricao: "Só as próprias entregas do romaneio (a ordem das paradas, o endereço no Maps e a câmera para ler o QR das notas) e o lançamento dos próprios abastecimentos, com a foto do cupom. Não vê valores, clientes nem o resto do sistema.",
     cor: "#1E7FB8",
   },
 };
@@ -44,17 +44,19 @@ export const rotuloPapel = (papel) => PAPEIS[papel]?.label ?? "Sem papel";
  * Abas da barra lateral liberadas para cada papel.
  *
  * "compras" só para o sócio master — é o custo da mercadoria, o número que
- * decide se a venda deu lucro. As demais abas de lançamento (despesas,
+ * decide se a venda deu lucro. A "calculadora" de margem também mostra esse
+ * custo, então fica com o sócio (o master pode liberar para um assistente). As demais abas de lançamento (despesas,
  * combustível) seguem o mesmo alcance de "financeiro": os dois papéis lançam.
  */
 const ABAS = {
-  socio_master: ["dashboard", "vendas", "romaneio", "notas", "clientes", "previsao", "compras", "frutas", "despesas", "combustivel", "folha", "fornecedores", "estoque", "financeiro", "cobranca", "promotores", "painelTv", "metas", "arquivo", "sincronizacao", "usuarios"],
-  assistente_administrativo: ["dashboard", "vendas", "romaneio", "notas", "clientes", "previsao", "despesas", "combustivel", "folha", "fornecedores", "estoque", "financeiro", "cobranca", "promotores", "painelTv", "sincronizacao"],
+  socio_master: ["dashboard", "vendas", "romaneio", "notas", "clientes", "previsao", "whatsapp", "compras", "frutas", "despesas", "programacao", "combustivel", "inventario", "folha", "fornecedores", "estoque", "financeiro", "relatorios", "calculadora", "cobranca", "fechamentoCds", "promotores", "painelTv", "metas", "arquivo", "sincronizacao", "usuarios"],
+  assistente_administrativo: ["dashboard", "vendas", "romaneio", "notas", "clientes", "previsao", "whatsapp", "despesas", "programacao", "combustivel", "inventario", "folha", "fornecedores", "estoque", "financeiro", "relatorios", "cobranca", "fechamentoCds", "promotores", "painelTv", "sincronizacao"],
   // O promotor só enxerga a própria rota — nada de venda, cliente, estoque
   // ou financeiro, nem a fila de sincronização geral do resto do app.
   promotor: ["minharota"],
-  // O motorista só enxerga as entregas em que foi escalado no romaneio.
-  motorista: ["minhaentrega"],
+  // O motorista só enxerga as entregas em que foi escalado no romaneio e
+  // lança os próprios abastecimentos.
+  motorista: ["minhaentrega", "meuabastecimento"],
 };
 
 export const podeVerAba = (papel, aba) => (ABAS[papel] ?? []).includes(aba);
@@ -75,10 +77,10 @@ export const podeExcluir = (papel) => papel === "socio_master";
 /** Nome de cada aba, como aparece na barra lateral. */
 export const ROTULO_ABA = {
   dashboard: "Painel", vendas: "Vendas", romaneio: "Romaneio", notas: "Notas Fiscais",
-  clientes: "Clientes", previsao: "Previsão de Pedidos", compras: "Compras", frutas: "Frutas", despesas: "Despesas", combustivel: "Combustível",
+  clientes: "Clientes", previsao: "Previsão de Pedidos", whatsapp: "Agente WhatsApp", compras: "Compras", frutas: "Frutas", despesas: "Despesas", programacao: "Programação de pagamentos", combustivel: "Combustível", inventario: "Inventário",
   folha: "Folha de Pagamento", fornecedores: "Fornecedores", estoque: "Estoque",
-  financeiro: "Financeiro", cobranca: "Cobrança", promotores: "Promotores", painelTv: "Painel TV", metas: "Metas", arquivo: "Arquivo morto",
-  minharota: "Minha Rota", minhaentrega: "Minhas Entregas", sincronizacao: "Sincronização", usuarios: "Usuários",
+  financeiro: "Financeiro", relatorios: "Relatórios e conciliação", calculadora: "Calculadora de margem", cobranca: "Cobrança", fechamentoCds: "Fechamento CDs", promotores: "Promotores", painelTv: "Painel TV", metas: "Metas", arquivo: "Arquivo morto",
+  minharota: "Minha Rota", minhaentrega: "Minhas Entregas", meuabastecimento: "Abastecimento", sincronizacao: "Sincronização", usuarios: "Usuários",
 };
 
 /**

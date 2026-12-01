@@ -15,30 +15,47 @@
  */
 import { EMPRESA } from "./empresa";
 
+import { FORMATO_XLSX, montarCsv, nomesDeAba, textoDaCelula, tipoDaCelula } from "./exportarFormato.js";
+
+/**
+ * @typedef {{ chave: string, rotulo: string, tipo?: string|((linha: object) => string) }} Coluna
+ * @typedef {{ nome?: string, titulo?: string, colunas: Coluna[], linhas: object[] }} Tabela
+ *   `nome` é o nome da aba no Excel; `titulo`, o subtítulo no PDF e no CSV.
+ *   Coluna com `tipo` e valor numérico: o exportador formata (ver exportarFormato.js).
+ */
+
 /**
  * @param {string} nomeArquivo sem extensão
- * @param {{ nome: string, colunas: {chave: string, rotulo: string}[], linhas: object[] }[]} planilhas
- *   uma aba por entrada; `colunas` diz a ordem e o rótulo de cada campo de `linhas`
+ * @param {Tabela[]} planilhas uma aba por entrada
  */
 export async function exportarXlsx(nomeArquivo, planilhas) {
   const XLSX = await import("xlsx");
   const livro = XLSX.utils.book_new();
-  for (const { nome, colunas, linhas } of planilhas) {
-    const objetos = linhas.map((linha) =>
-      Object.fromEntries(colunas.map((c) => [c.rotulo, linha[c.chave]]))
-    );
-    const aba = XLSX.utils.json_to_sheet(objetos);
-    // Nome de aba no Excel é limitado a 31 caracteres.
-    XLSX.utils.book_append_sheet(livro, aba, nome.slice(0, 31));
-  }
+  const nomes = nomesDeAba(planilhas.map((p) => p.nome ?? p.titulo));
+  planilhas.forEach(({ colunas, linhas }, i) => {
+    const matriz = [
+      colunas.map((c) => c.rotulo),
+      ...linhas.map((linha) => colunas.map((c) => linha[c.chave] ?? "")),
+    ];
+    const aba = XLSX.utils.aoa_to_sheet(matriz);
+    // Número fica número (dá para somar no Excel), só com a máscara do tipo.
+    linhas.forEach((linha, l) => colunas.forEach((c, k) => {
+      const formato = FORMATO_XLSX[tipoDaCelula(c, linha)];
+      const celula = aba[XLSX.utils.encode_cell({ r: l + 1, c: k })];
+      if (formato && celula && celula.t === "n") celula.z = formato;
+    }));
+    aba["!cols"] = colunas.map((c, k) => ({
+      wch: Math.min(48, Math.max(String(c.rotulo).length, ...matriz.slice(1, 200).map((r) => String(r[k] ?? "").length)) + 2),
+    }));
+    XLSX.utils.book_append_sheet(livro, aba, nomes[i]);
+  });
   XLSX.writeFile(livro, `${nomeArquivo}.xlsx`);
 }
 
 /**
  * @param {string} nomeArquivo sem extensão
  * @param {string} titulo cabeçalho do PDF
- * @param {{ titulo?: string, colunas: {chave: string, rotulo: string}[], linhas: object[] }[]} tabelas
- *   uma tabela por entrada, cada uma com seu subtítulo opcional
+ * @param {Tabela[]} tabelas uma tabela por entrada, cada uma com seu subtítulo opcional
  */
 export async function exportarPdf(nomeArquivo, titulo, tabelas) {
   const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
@@ -46,7 +63,9 @@ export async function exportarPdf(nomeArquivo, titulo, tabelas) {
     import("jspdf-autotable"),
   ]);
 
-  const doc = new jsPDF();
+  // Tabela larga (muitas colunas) cabe melhor com a folha deitada.
+  const maisColunas = Math.max(0, ...tabelas.map((t) => t.colunas.length));
+  const doc = new jsPDF({ orientation: maisColunas > 7 ? "landscape" : "portrait" });
   doc.setFontSize(14);
   doc.text(titulo, 14, 16);
   doc.setFontSize(9.5);
@@ -55,24 +74,76 @@ export async function exportarPdf(nomeArquivo, titulo, tabelas) {
 
   let y = 30;
   for (const { titulo: subtitulo, colunas, linhas } of tabelas) {
+    // Título e cabeçalho não ficam sozinhos no pé da página.
+    if (y > doc.internal.pageSize.getHeight() - 45) {
+      doc.addPage();
+      y = 16;
+    }
     if (subtitulo) {
       doc.setFontSize(11);
       doc.setTextColor(40);
       doc.text(subtitulo, 14, y);
       y += 5;
     }
+    const alinhar = Object.fromEntries(colunas.map((c, k) => [k, c.tipo ? { halign: "right" } : {}]));
     autoTable(doc, {
       startY: y,
       head: [colunas.map((c) => c.rotulo)],
-      body: linhas.map((linha) => colunas.map((c) => String(linha[c.chave] ?? ""))),
+      body: linhas.length
+        ? linhas.map((linha) => colunas.map((c) => textoDaCelula(linha[c.chave], tipoDaCelula(c, linha))))
+        : [[{ content: "Nada no período.", colSpan: colunas.length, styles: { textColor: 140, halign: "center" } }]],
       styles: { fontSize: 8.5 },
       headStyles: { fillColor: [45, 106, 79] },
+      columnStyles: alinhar,
+      // O cabeçalho de coluna numérica acompanha os valores, à direita.
+      didParseCell: (celula) => {
+        if (celula.section === "head" && colunas[celula.column.index]?.tipo) celula.cell.styles.halign = "right";
+      },
       margin: { left: 14, right: 14 },
     });
     y = doc.lastAutoTable.finalY + 10;
   }
 
   doc.save(`${nomeArquivo}.pdf`);
+}
+
+/**
+ * CSV separado por ponto e vírgula, com BOM — o Excel em português abre com
+ * acento e coluna certos, e qualquer sistema contábil lê.
+ *
+ * @param {string} nomeArquivo sem extensão
+ * @param {string} titulo
+ * @param {Tabela[]} tabelas
+ */
+export async function exportarCsv(nomeArquivo, titulo, tabelas) {
+  const blob = new Blob(["\uFEFF", montarCsv(tabelas, titulo)], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${nomeArquivo}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Os formatos que o menu "Exportar" oferece, na ordem dos botões. */
+export const FORMATOS_EXPORTACAO = [
+  { valor: "xlsx", rotulo: "Excel (.xlsx)" },
+  { valor: "pdf", rotulo: "PDF" },
+  { valor: "csv", rotulo: "CSV" },
+];
+
+/**
+ * Um relatório em qualquer formato.
+ * @param {"xlsx"|"pdf"|"csv"} formato
+ * @param {{ arquivo: string, titulo: string, tabelas: Tabela[] }} relatorio
+ */
+export function exportarRelatorio(formato, { arquivo, titulo, tabelas }) {
+  if (formato === "xlsx") return exportarXlsx(arquivo, tabelas);
+  if (formato === "pdf") return exportarPdf(arquivo, titulo, tabelas);
+  if (formato === "csv") return exportarCsv(arquivo, titulo, tabelas);
+  throw new Error(`Formato desconhecido: ${formato}`);
 }
 
 /**

@@ -6,16 +6,19 @@ import { Btn, Card, Icon } from "../components/ui";
 import { useAuth } from "../contexts/auth-context";
 import { modoSupabase } from "../lib/auth";
 import { formatarData, hojeISO, rotuloHorario } from "../lib/datas";
+import { assinarTempoReal } from "../lib/promotores";
 import {
-  assinarTempoReal,
-  concluirAcao,
-  concluirParada,
-  continuarRotaHoje,
-  enviarFotoParada,
-  iniciarRota,
-  minhasAcoes,
-  minhasRotas,
-} from "../lib/promotores";
+  carregarLocal,
+  carregarMinhaRota,
+  iniciarEnvioAutomatico,
+  observarFilaPromotor,
+  reativarFalhasPromotor,
+  registrarConclusaoAcao,
+  registrarConclusaoParada,
+  registrarContinuarHoje,
+  registrarFotoParada,
+  registrarInicioRota,
+} from "../lib/promotoresOffline";
 import { COLORS } from "../lib/tema";
 
 const PASSOS_FOTO = [
@@ -54,9 +57,57 @@ const notificarAcao = (titulo, corpo) => {
 /** Próxima foto que falta nesta parada, ou null se as 3 já foram enviadas. */
 const proximoPasso = (parada) => PASSOS_FOTO.find((passo) => !parada[CAMPO_URL[passo.tipo]]);
 
+/** Faixa que mostra se está sem internet e o que ainda falta subir. */
+function FaixaConexao({ offline, atualizadoEm, fila, aoTentar }) {
+  const { pendentes, falhas, enviando, erro } = fila;
+  if (!offline && !pendentes && !falhas) return null;
+
+  const cor = falhas ? "#B02A37" : "#856404";
+  const fundo = falhas ? "#FFEBEE" : "#FFF3CD";
+  const borda = falhas ? "#F5C2C7" : "#FFE08A";
+  const quando = atualizadoEm
+    ? new Date(atualizadoEm).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+    : null;
+
+  return (
+    <div style={{
+      background: fundo, border: `1px solid ${borda}`, color: cor, borderRadius: 10,
+      padding: "11px 14px", fontSize: 13, display: "flex", gap: 9, alignItems: "flex-start",
+    }}>
+      <Icon name="alert" size={16} color={cor} />
+      <div style={{ lineHeight: 1.5, flex: 1 }}>
+        {offline && (
+          <div style={{ fontWeight: 700 }}>
+            Sem internet — pode continuar trabalhando{quando ? ` (rota guardada em ${quando})` : ""}.
+          </div>
+        )}
+        {pendentes > 0 && (
+          <div>
+            {enviando
+              ? `Enviando ${pendentes} registro${pendentes === 1 ? "" : "s"}…`
+              : `${pendentes} registro${pendentes === 1 ? "" : "s"} (fotos e paradas) guardado${pendentes === 1 ? "" : "s"} no celular — sobe${pendentes === 1 ? "" : "m"} sozinho${pendentes === 1 ? "" : "s"} quando a internet voltar. Não saia da conta nem limpe os dados do app.`}
+          </div>
+        )}
+        {falhas > 0 && (
+          <div style={{ marginTop: 4 }}>
+            {falhas} registro{falhas === 1 ? "" : "s"} não {falhas === 1 ? "foi aceito" : "foram aceitos"} pelo servidor{erro ? `: ${erro}` : ""}.{" "}
+            <button type="button" onClick={aoTentar}
+              style={{ background: "none", border: "none", padding: 0, color: cor, fontWeight: 700, textDecoration: "underline", cursor: "pointer", fontSize: 13 }}>
+              Tentar de novo
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /**
  * Tela do promotor: inicia a rota do dia e, em cada parada, exige a
  * sequência foto de chegada → antes → depois antes de liberar a próxima loja.
+ *
+ * Funciona sem internet: tudo passa por `promotoresOffline.js`, que guarda
+ * no aparelho (fotos inclusive) e sobe quando a conexão volta.
  */
 export default function MinhaRota() {
   const { usuario } = useAuth();
@@ -75,17 +126,39 @@ export default function MinhaRota() {
   const [camera, setCamera] = useState(null);
   const [enviando, setEnviando] = useState(null);
 
+  // Cópia guardada (sem internet) e a fila de envios pendentes.
+  const [offline, setOffline] = useState(false);
+  const [atualizadoEm, setAtualizadoEm] = useState(null);
+  const [fila, setFila] = useState({ pendentes: 0, falhas: 0, enviando: false, erro: null });
+  useEffect(() => observarFilaPromotor(setFila), []);
+
+  const aplicar = useCallback((r) => {
+    if (!r) return;
+    setRotas(r.rotas);
+    setAcoes(r.acoes);
+    if (r.offline !== undefined) setOffline(r.offline);
+    setAtualizadoEm(r.atualizadoEm);
+  }, []);
+
   const recarregar = useCallback(async () => {
     try {
-      const lista = await minhasRotas(usuario.id);
-      setRotas(lista);
-      setAcoes(await minhasAcoes(usuario.id).catch(() => []));
+      aplicar(await carregarMinhaRota(usuario.id));
+      // Voltou a conexão: some o aviso de queda de rede que ficou na tela.
+      setAviso((atual) => (atual?.rede ? null : atual));
     } catch (err) {
-      setAviso({ tipo: "erro", texto: String(err?.message ?? err) });
+      setAviso({ tipo: "erro", texto: String(err?.message ?? err), rede: Boolean(err?.rede) });
     } finally {
       setCarregando(false);
     }
-  }, [usuario.id]);
+  }, [usuario.id, aplicar]);
+
+  // Depois de cada ação do promotor: mostra na hora o que ficou guardado no
+  // aparelho e só então, em segundo plano, tenta ler do servidor. Esperar a
+  // rede aqui deixava o botão em "Enviando…" com sinal fraco.
+  const mostrarLocal = useCallback(async () => {
+    aplicar(await carregarLocal(usuario.id));
+    recarregar();
+  }, [aplicar, recarregar, usuario.id]);
 
   // Carga inicial em efeito próprio — ver o comentário equivalente em
   // Promotores.jsx sobre por que não chama `recarregar` direto aqui.
@@ -95,25 +168,41 @@ export default function MinhaRota() {
 
     (async () => {
       try {
-        const lista = await minhasRotas(usuario.id);
-        const listaAcoes = await minhasAcoes(usuario.id).catch(() => []);
-        if (ativo) {
-          setRotas(lista);
-          setAcoes(listaAcoes);
+        // A cópia do aparelho aparece na hora; o servidor atualiza depois.
+        const local = await carregarLocal(usuario.id).catch(() => null);
+        if (ativo && local) {
+          aplicar(local);
+          setCarregando(false);
         }
+        const r = await carregarMinhaRota(usuario.id);
+        if (ativo) aplicar(r);
       } catch (err) {
-        if (ativo) setAviso({ tipo: "erro", texto: String(err?.message ?? err) });
+        if (ativo) setAviso({ tipo: "erro", texto: String(err?.message ?? err), rede: Boolean(err?.rede) });
       } finally {
         if (ativo) setCarregando(false);
       }
     })();
 
     const parar = assinarTempoReal(() => recarregar());
+    // Sobe o que ficou guardado sem internet e, quando sobe, relê do servidor.
+    const pararEnvio = iniciarEnvioAutomatico(usuario.id, () => recarregar());
+    // No iPhone o app fica suspenso em segundo plano (e enquanto a câmera do
+    // sistema está aberta): ao voltar, ou quando a internet volta, recarrega.
+    const aoVoltar = () => {
+      if (document.visibilityState === "visible") recarregar();
+    };
+    document.addEventListener("visibilitychange", aoVoltar);
+    window.addEventListener("online", recarregar);
+    window.addEventListener("offline", recarregar);
     return () => {
       ativo = false;
       parar();
+      pararEnvio();
+      window.removeEventListener("offline", recarregar);
+      document.removeEventListener("visibilitychange", aoVoltar);
+      window.removeEventListener("online", recarregar);
     };
-  }, [recarregar, usuario.id]);
+  }, [recarregar, aplicar, usuario.id]);
 
   // Alerta 30 min antes e na hora marcada das ações de hoje (com o app aberto).
   useEffect(() => {
@@ -152,8 +241,8 @@ export default function MinhaRota() {
     setOcupado(true);
     setAviso(null);
     try {
-      await iniciarRota(rotaId);
-      await recarregar();
+      await registrarInicioRota(usuario.id, rotaId);
+      await mostrarLocal();
     } catch (err) {
       setAviso({ tipo: "erro", texto: String(err?.message ?? err) });
     } finally {
@@ -165,8 +254,8 @@ export default function MinhaRota() {
     setOcupado(true);
     setAviso(null);
     try {
-      await concluirParada(paradaId);
-      await recarregar();
+      await registrarConclusaoParada(usuario.id, paradaId);
+      await mostrarLocal();
     } catch (err) {
       setAviso({ tipo: "erro", texto: String(err?.message ?? err) });
     } finally {
@@ -180,8 +269,8 @@ export default function MinhaRota() {
     setOcupado(true);
     setAviso(null);
     try {
-      await continuarRotaHoje(rota.id, hojeISO());
-      await recarregar();
+      await registrarContinuarHoje(usuario.id, rota.id, hojeISO());
+      await mostrarLocal();
       setAviso({ tipo: "ok", texto: `Rota "${rota.nome}" passou para hoje — continue de onde parou.` });
     } catch (err) {
       setAviso({ tipo: "erro", texto: String(err?.message ?? err) });
@@ -200,8 +289,8 @@ export default function MinhaRota() {
     setEnviando(alvo);
     setAviso(null);
     try {
-      await enviarFotoParada(alvo.paradaId, arquivo, alvo.tipo);
-      await recarregar();
+      await registrarFotoParada(usuario.id, alvo.paradaId, arquivo, alvo.tipo);
+      await mostrarLocal();
     } catch (err) {
       setAviso({ tipo: "erro", texto: String(err?.message ?? err) });
     } finally {
@@ -216,9 +305,14 @@ export default function MinhaRota() {
     setEnviando({ acaoId: alvo });
     setAviso(null);
     try {
-      await concluirAcao(alvo, arquivo, obsAcoes[alvo]);
-      await recarregar();
-      setAviso({ tipo: "ok", texto: "Ação concluída — o gestor já pode ver a foto." });
+      await registrarConclusaoAcao(usuario.id, alvo, arquivo, obsAcoes[alvo]);
+      await mostrarLocal();
+      setAviso({
+        tipo: "ok",
+        texto: navigator.onLine === false
+          ? "Ação concluída — a foto fica guardada no celular e sobe quando a internet voltar."
+          : "Ação concluída — o gestor já pode ver a foto.",
+      });
     } catch (err) {
       setAviso({ tipo: "erro", texto: String(err?.message ?? err) });
     } finally {
@@ -244,16 +338,27 @@ export default function MinhaRota() {
     return <Card><div style={{ color: COLORS.cinza, textAlign: "center", padding: 20 }}>Carregando sua rota…</div></Card>;
   }
 
-  // A rota do dia: em andamento tem prioridade, senão a próxima pendente.
-  const rota =
-    rotas.find((r) => r.status === "em_andamento") ??
-    rotas.find((r) => r.status === "pendente") ??
-    rotas.find((r) => r.status === "concluida");
-
   // Rotas de dias anteriores que não foram terminadas — cada uma ganha a
   // opção de continuar hoje, do ponto em que parou.
   const hoje = hojeISO();
   const atrasadas = rotas.filter((r) => r.data < hoje && (r.status === "pendente" || r.status === "em_andamento"));
+
+  // A rota do dia: em andamento tem prioridade, senão a pendente de hoje
+  // (a criada primeiro, se houver mais de uma), senão a concluída de hoje.
+  // A lista vem por data decrescente, então rotas de dias futuros vêm antes
+  // — por isso o filtro por data: elas não podem tomar o lugar da de hoje.
+  const deHoje = rotas.filter((r) => r.data === hoje).reverse();
+  const rota =
+    rotas.find((r) => r.status === "em_andamento" && r.data <= hoje) ??
+    deHoje.find((r) => r.status === "pendente") ??
+    deHoje.find((r) => r.status === "concluida");
+
+  // Outras rotas pendentes de hoje (liberadas uma por vez) e as de dias
+  // futuros, só para o promotor saber o que vem — não dá para iniciá-las.
+  const proximas = [
+    ...deHoje.filter((r) => r.status === "pendente" && r.id !== rota?.id),
+    ...rotas.filter((r) => r.data > hoje && r.status === "pendente").reverse(),
+  ];
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, maxWidth: 640 }}>
@@ -267,6 +372,9 @@ export default function MinhaRota() {
       {cameraAcao && (
         <CameraFoto titulo="Foto do evento" aoCapturar={aoCapturarAcao} aoFechar={() => setCameraAcao(null)} />
       )}
+
+      <FaixaConexao offline={offline} atualizadoEm={atualizadoEm} fila={fila}
+        aoTentar={() => reativarFalhasPromotor(usuario.id).then(() => recarregar()).catch(() => {})} />
 
       {aviso && (
         <div style={{
@@ -489,6 +597,20 @@ export default function MinhaRota() {
               );
             })}
         </>
+      )}
+
+      {proximas.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div style={{ fontWeight: 800, fontSize: 16, color: COLORS.cinzaEscuro }}>Próximas rotas</div>
+          {proximas.map((r) => (
+            <Card key={r.id} style={{ opacity: 0.75 }}>
+              <div style={{ fontWeight: 700, fontSize: 15, color: COLORS.cinzaEscuro }}>{r.nome}</div>
+              <div style={{ fontSize: 13, color: COLORS.cinza, marginTop: 2 }}>
+                {r.data === hoje ? "Hoje, depois da rota atual" : formatarData(r.data)} · {r.paradas.length} parada{r.paradas.length === 1 ? "" : "s"}
+              </div>
+            </Card>
+          ))}
+        </div>
       )}
     </div>
   );

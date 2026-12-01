@@ -283,15 +283,18 @@ const titulo = (s) =>
 // BrasilAPI primeiro; se ela falhar (fora do ar, limite de consultas), tenta a
 // Minha Receita, que devolve os mesmos campos. CNPJ inexistente (404) não
 // adianta repetir em outro lugar.
-export async function consultarCnpj(cnpj) {
+async function receitaPorCnpj(cnpj) {
   const d = soDigitos(cnpj);
-  let r;
   try {
-    r = await buscarJson(`https://brasilapi.com.br/api/cnpj/v1/${d}`);
+    return await buscarJson(`https://brasilapi.com.br/api/cnpj/v1/${d}`);
   } catch (e) {
     if (e.status === 404) throw e;
-    r = await buscarJson(`https://minhareceita.org/${d}`);
+    return buscarJson(`https://minhareceita.org/${d}`);
   }
+}
+
+export async function consultarCnpj(cnpj) {
+  const r = await receitaPorCnpj(cnpj);
   const logradouro = [r.descricao_tipo_de_logradouro, r.logradouro].filter(Boolean).join(" ");
   const ddd = r.ddd_telefone_1 ? mascaraTelefone(r.ddd_telefone_1) : "";
   return {
@@ -307,6 +310,24 @@ export async function consultarCnpj(cnpj) {
     bairro: titulo(r.bairro),
     cidade: titulo(r.municipio),
     uf: (r.uf ?? "").toUpperCase(),
+  };
+}
+
+/**
+ * Instituição de pagamento (banco, maquininha) para o registro 0150 do SPED:
+ * razão social, endereço e o código IBGE do município, que o 0150 exige.
+ */
+export async function consultarInstituicao(cnpj) {
+  const r = await receitaPorCnpj(cnpj);
+  return {
+    nome: String(r.razao_social ?? "").trim(),
+    codMunicipio: soDigitos(r.codigo_municipio_ibge),
+    cidade: titulo(r.municipio),
+    uf: (r.uf ?? "").toUpperCase(),
+    logradouro: [r.descricao_tipo_de_logradouro, r.logradouro].filter(Boolean).join(" ").trim(),
+    numero: r.numero ?? "",
+    complemento: String(r.complemento ?? "").trim(),
+    bairro: String(r.bairro ?? "").trim(),
   };
 }
 
